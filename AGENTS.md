@@ -93,4 +93,5 @@ export const MyComponent = ({myString}: MyComponentProps) => {...}
 - NEVER use !important, always make selectors more specific or restructure. Do not use the !important tag
 
 # This Project
+
 - Make sure that all functionality maintains parity with the automation API so that the application can be used by both humans and agents equally as well
