@@ -17,7 +17,9 @@ import { useAppDispatch, useAppSelector } from '@/hooks'
 import { refreshData, setSkillArchived } from '@/store'
 import type { SkillResponse } from '@rlrpg/shared/contracts'
 import { ArrowUpDown, Plus, RotateCcw, Search } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import { useAccountDay } from '@/useAccountDay'
+import { StreakRules } from '@rlrpg/shared/streakRules'
 import styles from './SkillSheet.module.scss'
 
 interface SkillSheetProps {
@@ -32,7 +34,17 @@ export const SkillSheet = ({
   onXpAwarded,
 }: SkillSheetProps) => {
   const dispatch = useAppDispatch()
-  const { skills, connection } = useAppSelector((state) => state.app)
+  const {
+    skills: savedSkills,
+    entries,
+    user,
+    connection,
+  } = useAppSelector((state) => state.app)
+  const today = useAccountDay(user?.timezone)
+  const skills = useMemo(
+    () => StreakRules.withStreaks(savedSkills, entries, today),
+    [savedSkills, entries, today],
+  )
   const offline = connection === 'offline'
   const active = skills.filter((skill) => !skill.archived)
   const archived = skills.filter((skill) => skill.archived)
@@ -177,7 +189,12 @@ export const SkillSheet = ({
         />
       )}
       {detailsSkill && (
-        <SkillDetails skill={detailsSkill} onClose={() => setDetailsId(null)} />
+        <SkillDetails
+          today={today}
+          onXpAwarded={onXpAwarded}
+          skill={detailsSkill}
+          onClose={() => setDetailsId(null)}
+        />
       )}
       {logging !== null && (
         <XpDialog

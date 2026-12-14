@@ -8,6 +8,7 @@ import {
 import type { XpEntryResponse } from '@rlrpg/shared/contracts'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { AppLogic } from '@/components/App/App.logic'
+import { HistoryCalendarLogic } from '@/components/HistoryCalendar/HistoryCalendar.logic'
 import { HistoryView } from '@/components/HistoryView/HistoryView'
 import {
   calendarEntry,
@@ -46,6 +47,7 @@ const remove = vi
 const props = {
   entries: [first, second, nextDay],
   skills: calendarSkills,
+  timezone: 'America/Denver',
   offline: false,
   setEditing: edit,
   removeEntry: remove,
@@ -62,10 +64,7 @@ afterEach(() => {
 
 it('switches views, shows skill emoji chips, and opens full day details with working entry actions', () => {
   render(<HistoryView {...props} />)
-  expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute(
-    'aria-pressed',
-    'true',
-  )
+  expect(screen.getByRole('searchbox')).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Calendar' }))
   const day = screen.getByRole('button', {
     name: /Monday, November 23, 2026: 2 entries, 125 XP/,
@@ -81,6 +80,9 @@ it('switches views, shows skill emoji chips, and opens full day details with wor
   expect(
     screen.queryByRole('group', { name: 'November 2026 calendar' }),
   ).not.toBeInTheDocument()
+  expect(screen.getByRole('img', { name: '1 day streak' })).toBeVisible()
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.queryByRole('group', { name: 'History view' })).toBeNull()
   expect(screen.getByText('A good session')).toBeVisible()
   expect(screen.getByText('A good session').closest('details')).toHaveAttribute(
     'open',
@@ -105,9 +107,8 @@ it('switches views, shows skill emoji chips, and opens full day details with wor
   fireEvent.click(
     screen.getByRole('button', { name: /Wednesday, November 25, 2026:/ }),
   )
-  expect(
-    screen.getByText('No entries for this day match your filters.'),
-  ).toBeInTheDocument()
+  expect(screen.getByText('No entries for this day.')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Back to calendar' }))
   fireEvent.click(screen.getByRole('button', { name: 'List' }))
   expect(screen.getAllByRole('article')).toHaveLength(3)
 })
@@ -132,14 +133,11 @@ it('keeps filters and linked-skill XP consistent, including changes while the da
   const day = screen.getByRole('button', {
     name: /Monday, November 23, 2026: 1 entry, 25 XP/,
   })
-  expect(within(day).getByText('Music')).toBeInTheDocument()
   expect(within(day).queryByText('Archery')).not.toBeInTheDocument()
   fireEvent.click(day)
   expect(screen.getByText('+25 XP')).toBeInTheDocument()
   rerender(<HistoryView {...props} entries={[]} skillId="music" />)
-  expect(
-    screen.getByText('No entries for this day match your filters.'),
-  ).toBeInTheDocument()
+  expect(screen.getByText('No entries for this day.')).toBeInTheDocument()
 })
 
 it('navigates months and leap days, returns to today, and keeps offline edit actions disabled', () => {
@@ -201,46 +199,85 @@ it('keeps busy calendar cells compact and shows every skill in the full day view
   expect(screen.getByText('🎨')).toBeVisible()
 })
 
-it('shows current, best, and daily streak counts using unfiltered marked days', () => {
-  const marked = ['2026-11-21', '2026-11-22', '2026-11-23'].map((date) =>
-    calendarEntry({ id: date, date, streak: true }),
+it('filters list and calendar without changing the underlying XP days', () => {
+  const entries = ['2026-11-21', '2026-11-22', '2026-11-23'].map(
+    (date, index) =>
+      calendarEntry({
+        id: date,
+        date,
+        source: index === 2 ? 'activity' : 'manual',
+        notes: index === 2 ? 'Sketch' : 'Piano',
+      }),
   )
-  const { rerender } = render(
-    <HistoryView {...props} entries={[marked[2]]} streakEntries={marked} />,
-  )
-  fireEvent.click(screen.getByRole('button', { name: 'Calendar' }))
-  const overview = screen.getByRole('group', { name: 'Calendar streaks' })
-  expect(within(overview).getByText('Current streak')).toBeInTheDocument()
-  expect(within(overview).getByText('Best streak')).toBeInTheDocument()
-  expect(
-    within(overview).getAllByRole('img', { name: '3 day streak' }),
-  ).toHaveLength(2)
-  const day = screen.getByRole('button', {
-    name: /Monday, November 23, 2026:.*streak day 3/,
+  render(<HistoryView {...props} entries={entries} />)
+  const search = screen.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: 'sKeTCH' } })
+  expect(screen.getAllByRole('article')).toHaveLength(1)
+  fireEvent.change(search, { target: { value: '' } })
+  const toggle = screen.getByRole('button', { name: 'Filter history' })
+  fireEvent.click(screen.getByRole('button', { name: /Filter history/ }))
+  fireEvent.change(screen.getByLabelText('Source'), {
+    target: { value: 'activity' },
   })
+  fireEvent.change(screen.getByLabelText('To'), {
+    target: { value: '2026-11-22' },
+  })
+  expect(screen.getAllByRole('article')).toHaveLength(3)
+  fireEvent.click(screen.getByText('Apply filters'))
+  expect(screen.queryByRole('article')).toBeNull()
+  expect(toggle).toHaveAccessibleName(/filters active/)
+  fireEvent.click(screen.getByRole('button', { name: 'Calendar' }))
+  fireEvent.click(screen.getByRole('button', { name: /Filter history/ }))
+  expect(screen.queryByLabelText('To')).toBeNull()
+  fireEvent.click(screen.getByLabelText('Close filters'))
   expect(
-    within(day).getByRole('img', { name: '3 day streak' }),
-  ).toBeInTheDocument()
+    screen.getByRole('button', { name: /November 22, 2026: 0 entries/ }),
+  ).toBeVisible()
+  const day = screen.getByRole('button', {
+    name: /November 23, 2026: 1 entry.*streak day 3/,
+  })
   fireEvent.click(day)
-  expect(screen.getByRole('img', { name: '3 day streak' })).toBeInTheDocument()
+  expect(screen.getByRole('img', { name: '3 day streak' })).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Back to calendar' }))
-  rerender(<HistoryView {...props} entries={[]} streakEntries={marked} />)
+  fireEvent.click(screen.getByRole('button', { name: 'List' }))
+  expect(screen.queryByRole('article')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: /Filter history/ }))
+  fireEvent.click(screen.getByText('Clear'))
+  expect(screen.getAllByRole('article')).toHaveLength(3)
+})
+
+it('returns to the month of the day reached across a year boundary in either direction', () => {
+  render(<HistoryView {...props} />)
+  const click = (name: string | RegExp) =>
+    fireEvent.click(screen.getByRole('button', { name }))
+  click('Calendar')
+  click('Next month')
+  click(/December 31, 2026:/)
+  click('Next day')
   expect(
-    within(
-      screen.getByRole('group', { name: 'Calendar streaks' }),
-    ).getAllByRole('img', { name: '3 day streak' }),
-  ).toHaveLength(2)
-  rerender(
-    <HistoryView
-      {...props}
-      entries={[]}
-      streakEntries={marked}
-      skillId="music"
-    />,
-  )
-  expect(
-    within(
-      screen.getByRole('group', { name: 'Calendar streaks' }),
-    ).getAllByRole('img', { name: '0 day streak' }),
-  ).toHaveLength(2)
+    screen.getByRole('heading', { name: 'Friday, January 1, 2027' }),
+  ).toBeVisible()
+  click('Back to calendar')
+  expect(screen.getByRole('heading', { name: 'January 2027' })).toBeVisible()
+  click(/January 1, 2027:/)
+  click('Previous day')
+  click('Back to calendar')
+  expect(screen.getByRole('heading', { name: 'December 2026' })).toBeVisible()
+})
+
+it('reuses history summaries and streaks when only the displayed month changes', () => {
+  const summarize = vi.spyOn(HistoryCalendarLogic, 'summarize')
+  const streaks = vi.spyOn(HistoryCalendarLogic, 'streaks')
+  const { rerender } = render(<HistoryView {...props} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Calendar' }))
+  expect(summarize).toHaveBeenCalledTimes(1)
+  expect(streaks).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Next month' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Today' }))
+  expect(summarize).toHaveBeenCalledTimes(1)
+  expect(streaks).toHaveBeenCalledTimes(1)
+  rerender(<HistoryView {...props} entries={[first]} />)
+  expect(summarize).toHaveBeenCalledTimes(2)
+  expect(streaks).toHaveBeenCalledTimes(2)
 })

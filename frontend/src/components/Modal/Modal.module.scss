@@ -3,6 +3,8 @@
   inset: 0;
   display: grid;
   place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   padding: 16px;
   background: rgba(38, 32, 24, 0.62);
 }
@@ -23,13 +25,13 @@
     border-bottom: 1px solid var(--line);
     background: rgba(246, 234, 203, 0.95);
   }
-  h2 {
+  > header > h2 {
     margin: 0;
     font:
       600 20px 'Cinzel',
       serif;
   }
-  header button {
+  .close {
     margin-left: auto;
     padding: 4px;
     border: 0;
@@ -39,4 +41,29 @@
 }
 .wide {
   width: min(700px, 100%);
+  min-height: min(745px, 100%);
+  max-height: 100%;
+  border-radius: 8px;
+  overscroll-behavior: contain;
+  --gutter: clamp(10px, 3vw, 20px);
+  > header {
+    position: relative;
+    padding: 10px var(--gutter) 6px;
+    background: var(--panel);
+  }
+  .close {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    top: 15px;
+    right: var(--gutter);
+    color: var(--ink-soft);
+  }
+}
+
+.backdrop:has(~ .backdrop) {
+  visibility: hidden;
+}
+body:has(> .backdrop) {
+  overflow: hidden;
 }

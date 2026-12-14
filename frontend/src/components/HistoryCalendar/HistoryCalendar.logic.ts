@@ -1,3 +1,4 @@
+import { StreakRules } from '@rlrpg/shared/streakRules'
 import type { SkillResponse, XpEntryResponse } from '@rlrpg/shared/contracts'
 
 export type CalendarDay = { date: string; day: number; inMonth: boolean }
@@ -15,34 +16,7 @@ export class HistoryCalendarLogic {
     today: string,
     skillId?: string,
   ): CalendarStreaks {
-    const dates = Array.from(
-      new Set(
-        entries
-          .filter(
-            (entry) =>
-              entry.streak === true &&
-              entry.date <= today &&
-              (!skillId || entry.skillId === skillId),
-          )
-          .map((entry) => entry.date),
-      ),
-    ).sort()
-    const byDate: Record<string, number> = {}
-    let previous = ''
-    let run = 0
-    let best = 0
-    for (const date of dates) {
-      run = previous === HistoryCalendarLogic.shiftDay(date, -1) ? run + 1 : 1
-      byDate[date] = run
-      best = Math.max(best, run)
-      previous = date
-    }
-    return {
-      current:
-        byDate[today] ?? byDate[HistoryCalendarLogic.shiftDay(today, -1)] ?? 0,
-      best,
-      byDate,
-    }
+    return StreakRules.history(StreakRules.awardDates(entries, skillId), today)
   }
 
   static days(month: string): CalendarDay[] {
@@ -67,12 +41,6 @@ export class HistoryCalendarLogic {
     return new Date(Date.UTC(year, monthNumber - 1 + offset, 1))
       .toISOString()
       .slice(0, 7)
-  }
-
-  static shiftDay(date: string, offset: number): string {
-    const next = new Date(`${date}T12:00:00Z`)
-    next.setUTCDate(next.getUTCDate() + offset)
-    return next.toISOString().slice(0, 10)
   }
 
   static label(date: string, mode: 'month' | 'day'): string {

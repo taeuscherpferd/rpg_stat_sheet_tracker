@@ -12,10 +12,13 @@ import rateLimit from 'express-rate-limit'
 import helmet from 'helmet'
 import swaggerUi from 'swagger-ui-express'
 import {
+  type XpEntryResponse,
   achievementInputSchema,
   achievementStateSchema,
   historyQuerySchema,
   apiKeySchema,
+  automationActivityCreateSchema,
+  automationActivityUpdateSchema,
   automationEntrySchema,
   entryUpdateSchema,
   focusSessionSchema,
@@ -26,8 +29,13 @@ import {
   registerSchema,
   skillInputSchema,
 } from '@rlrpg/shared/contracts'
+import { DateRules } from '@rlrpg/shared/dateRules'
 import { AppDatabase } from './database.js'
-import { DomainError, LedgerService } from './LedgerService.js'
+import { DomainError } from './DomainError.js'
+import { ActivityService } from './ActivityService.js'
+import { automationAward } from './automationAward.js'
+import { activityRouter } from './activityRouter.js'
+import { LedgerService } from './LedgerService.js'
 import { openApiDocument } from './openapi.js'
 
 interface SessionRow {
@@ -41,11 +49,6 @@ interface ApiIdentityRow {
   user_id: string
   name: string
   preset: 'reader' | 'writer'
-}
-
-interface IdempotencyRow {
-  payload_hash: string
-  entry_id: string
 }
 
 interface UserRow {
@@ -68,18 +71,6 @@ const routeParam = (request: Request, name: string): string => {
   return Array.isArray(value) ? (value[0] ?? '') : (value ?? '')
 }
 
-const localDate = (timezone: string): string => {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: timezone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(new Date())
-  const value = (type: Intl.DateTimeFormatPartTypes): string =>
-    parts.find((part) => part.type === type)?.value ?? ''
-  return `${value('year')}-${value('month')}-${value('day')}`
-}
-
 const csvCell = (value: string | number | null): string => {
   if (value === null) return ''
   const text = String(value)
@@ -92,6 +83,7 @@ export const createApp = (
 ) => {
   const app = express()
   const ledger = new LedgerService(database)
+  const activities = new ActivityService(database, ledger)
   const authLimiter = rateLimit({
     windowMs: 15 * 60_000,
     limit: 40,
@@ -347,6 +339,8 @@ export const createApp = (
     },
   )
 
+  app.use('/api/skill-activities', requireSession, activityRouter(activities))
+
   app.get('/api/achievements', requireSession, (_request, response) => {
     response.json(database.listAchievements(userId(response)))
   })
@@ -390,7 +384,7 @@ export const createApp = (
         userId(response),
         routeParam(request, 'achievementId'),
         input.obtained,
-        input.date ?? localDate(String(response.locals.timezone)),
+        input.date ?? DateRules.today(String(response.locals.timezone)),
       )
       response.status(204).send()
     },
@@ -682,14 +676,18 @@ export const createApp = (
       )
     response.json(skills)
   })
-  automation.post('/skills', (request, response) => {
+  const requireWriter = (response: Response) => {
     const identity = apiIdentity(response)
     if (identity.preset !== 'writer')
       throw new DomainError(
-        'This API key cannot create skills',
+        'A writer API key is required',
         403,
         'INSUFFICIENT_SCOPE',
       )
+    return identity
+  }
+  automation.post('/skills', (request, response) => {
+    const identity = requireWriter(response)
     createSkill(request, response, identity.user_id)
   })
   automation.get('/skills/:skillId', (request, response) => {
@@ -757,14 +755,63 @@ export const createApp = (
       ).timezone,
     })
   })
-  automation.post('/xp-entries', (request, response) => {
+  const sendAward = (
+    request: Request,
+    response: Response,
+    payload: object,
+    create: () => XpEntryResponse,
+  ) => {
     const identity = apiIdentity(response)
-    if (identity.preset !== 'writer')
-      throw new DomainError(
-        'This API key cannot write XP',
-        403,
-        'INSUFFICIENT_SCOPE',
-      )
+    const { status, entry } = automationAward(
+      database,
+      {
+        apiKeyId: identity.id,
+        userId: identity.user_id,
+        key: request.header('idempotency-key'),
+        payloadHash: hashToken(JSON.stringify(payload)),
+      },
+      create,
+    )
+    response.status(status).json(entry)
+  }
+  automation.get('/activities', (_request, response) => {
+    response.json(
+      activities.list(apiIdentity(response).user_id, { activeOnly: true }),
+    )
+  })
+  automation.post('/activities', (request, response) => {
+    const identity = requireWriter(response)
+    const input = automationActivityCreateSchema.parse(request.body)
+    response.status(201).json(activities.create(identity.user_id, input))
+  })
+  automation.put('/activities/:activityId', (request, response) => {
+    const identity = requireWriter(response)
+    const input = automationActivityUpdateSchema.parse(request.body)
+    response.json(
+      activities.update(identity.user_id, request.params.activityId, input),
+    )
+  })
+  automation.delete('/activities/:activityId', (request, response) => {
+    const identity = requireWriter(response)
+    activities.remove(identity.user_id, request.params.activityId)
+    response.sendStatus(204)
+  })
+  automation.post('/activities/:activityId/log', (request, response) => {
+    const identity = requireWriter(response)
+    const activityId = request.params.activityId
+    sendAward(request, response, { activityId }, () =>
+      activities.log(
+        identity.user_id,
+        activityId,
+        userDate(database, identity.user_id),
+        {
+          origin: identity.name,
+        },
+      ),
+    )
+  })
+  automation.post('/xp-entries', (request, response) => {
+    const identity = requireWriter(response)
     const input = automationEntrySchema.parse(request.body)
     const skills = database.listSkills(identity.user_id, false)
     const skill = skills.find(
@@ -778,50 +825,14 @@ export const createApp = (
       skillId: skill.id,
       date: input.date ?? userDate(database, identity.user_id),
     }
-    const idempotencyKey = request.header('idempotency-key')
-    const payloadHash = hashToken(JSON.stringify(payload))
-    if (idempotencyKey !== undefined) {
-      if (idempotencyKey.length > 200)
-        throw new DomainError('Idempotency key is too long')
-      const existing = database.connection
-        .prepare(
-          `
-        SELECT payload_hash, entry_id FROM idempotency_records WHERE api_key_id = ? AND idempotency_key = ?
-      `,
-        )
-        .get(identity.id, idempotencyKey) as IdempotencyRow | undefined
-      if (existing !== undefined) {
-        if (existing.payload_hash !== payloadHash) {
-          throw new DomainError(
-            'Idempotency key was used with another payload',
-            409,
-            'IDEMPOTENCY_CONFLICT',
-          )
-        }
-        response.json(
-          database
-            .listEntries(identity.user_id)
-            .find((entry) => entry.id === existing.entry_id),
-        )
-        return
-      }
-    }
-    const entry = ledger.createEntry(
-      identity.user_id,
-      payload,
-      'automation',
-      identity.name,
+    sendAward(request, response, payload, () =>
+      ledger.createEntry(
+        identity.user_id,
+        payload,
+        'automation',
+        identity.name,
+      ),
     )
-    if (idempotencyKey !== undefined) {
-      database.connection
-        .prepare(
-          `
-        INSERT INTO idempotency_records (api_key_id, idempotency_key, payload_hash, entry_id) VALUES (?, ?, ?, ?)
-      `,
-        )
-        .run(identity.id, idempotencyKey, payloadHash, entry.id)
-    }
-    response.status(201).json(entry)
   })
   automation.get('/xp-entries/:entryId', (request, response) => {
     const identity = apiIdentity(response)
@@ -901,5 +912,5 @@ const userDate = (database: AppDatabase, userId: string): string => {
   const user = database.connection
     .prepare('SELECT timezone FROM users WHERE id = ?')
     .get(userId) as { timezone: string }
-  return localDate(user.timezone)
+  return DateRules.today(user.timezone)
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { DateRules } from '@rlrpg/shared/dateRules'
 import { HistoryCalendarLogic } from '@/components/HistoryCalendar/HistoryCalendar.logic'
 import {
   calendarEntry,
@@ -21,9 +22,9 @@ describe('calendar date calculations', () => {
   it('moves between months and dates across year, leap-year, and daylight-saving boundaries', () => {
     expect(HistoryCalendarLogic.shiftMonth('2026-12', 1)).toBe('2027-01')
     expect(HistoryCalendarLogic.shiftMonth('2026-01', -1)).toBe('2025-12')
-    expect(HistoryCalendarLogic.shiftDay('2024-02-28', 1)).toBe('2024-02-29')
-    expect(HistoryCalendarLogic.shiftDay('2026-01-01', -1)).toBe('2025-12-31')
-    expect(HistoryCalendarLogic.shiftDay('2026-03-08', 1)).toBe('2026-03-09')
+    expect(DateRules.shiftDay('2024-02-28', 1)).toBe('2024-02-29')
+    expect(DateRules.shiftDay('2026-01-01', -1)).toBe('2025-12-31')
+    expect(DateRules.shiftDay('2026-03-08', 1)).toBe('2026-03-09')
   })
 
   it('labels dates without a timezone shifting the recorded day', () => {
@@ -87,7 +88,7 @@ describe('calendar history summaries', () => {
 })
 
 describe('calendar streaks', () => {
-  it('counts unique marked days, resets after gaps, and ignores future and unmarked entries', () => {
+  it('counts unique XP days, resets after gaps, and ignores future and zero XP entries', () => {
     const entries = [
       '2026-10-30',
       '2026-10-31',
@@ -96,11 +97,11 @@ describe('calendar streaks', () => {
       '2026-11-21',
       '2026-11-22',
       '2026-11-23',
-    ].map((date) => calendarEntry({ date, streak: true }))
+    ].map((date) => calendarEntry({ date }))
     entries.push(
       entries[6],
-      calendarEntry({ date: '2026-11-20', streak: false }),
-      calendarEntry({ date: '2026-11-24', streak: true }),
+      calendarEntry({ date: '2026-11-20', awards: [] }),
+      calendarEntry({ date: '2026-11-24' }),
     )
     const streaks = HistoryCalendarLogic.streaks(entries, '2026-11-23')
     expect(streaks.current).toBe(3)
@@ -113,13 +114,13 @@ describe('calendar streaks', () => {
 
   it('keeps yesterday streaks active, expires them after a missed day, and handles empty history', () => {
     const entries = ['2026-11-21', '2026-11-22'].map((date) =>
-      calendarEntry({ date, streak: true }),
+      calendarEntry({ date }),
     )
     expect(HistoryCalendarLogic.streaks(entries, '2026-11-23').current).toBe(2)
     expect(HistoryCalendarLogic.streaks(entries, '2026-11-24').current).toBe(0)
     expect(
       HistoryCalendarLogic.streaks(
-        [...entries, calendarEntry({ date: '2026-11-24', streak: true })],
+        [...entries, calendarEntry({ date: '2026-11-24' })],
         '2026-11-24',
       ).current,
     ).toBe(1)
@@ -130,29 +131,26 @@ describe('calendar streaks', () => {
     })
   })
 
-  it('uses each marked entry primary skill rather than its shared XP awards for skill streaks', () => {
+  it('counts positive linked XP in both skill streaks', () => {
+    const entry = calendarEntry()
+    const linked = {
+      ...entry.awards[0],
+      skillId: 'music',
+      skillName: 'Music',
+      kind: 'linked' as const,
+      amount: 25,
+      percentage: 25,
+    }
     const entries = [
-      calendarEntry({
-        date: '2026-11-23',
-        streak: true,
-        awards: [
-          {
-            skillId: 'music',
-            skillName: 'Music',
-            kind: 'linked',
-            amount: 25,
-            percentage: 25,
-          },
-        ],
-      }),
-      calendarEntry({ date: '2026-11-22', skillId: 'music', streak: true }),
+      calendarEntry({ awards: [...entry.awards, linked] }),
+      calendarEntry({ date: '2026-11-22', awards: [linked] }),
     ]
     expect(HistoryCalendarLogic.streaks(entries, '2026-11-23').current).toBe(2)
     expect(
       HistoryCalendarLogic.streaks(entries, '2026-11-23', 'archery').current,
     ).toBe(1)
     expect(
-      HistoryCalendarLogic.streaks(entries, '2026-11-23', 'music'),
-    ).toEqual({ current: 1, best: 1, byDate: { '2026-11-22': 1 } })
+      HistoryCalendarLogic.streaks(entries, '2026-11-23', 'music').current,
+    ).toBe(2)
   })
 })

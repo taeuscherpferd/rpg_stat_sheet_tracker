@@ -1,5 +1,17 @@
 import { z } from 'zod'
-import { skillInputSchema } from '@rlrpg/shared/contracts'
+import {
+  activitySchema,
+  activityPaths,
+  idempotencyParameter,
+  xpResponse,
+  awardResponses,
+} from './awardOpenApi.js'
+import {
+  automationActivityCreateSchema,
+  automationActivityUpdateSchema,
+  entrySources,
+  skillInputSchema,
+} from '@rlrpg/shared/contracts'
 
 const { name, emoji, tags } = skillInputSchema.shape
 const trimmedSkillStrings = new Set<z.core.$ZodType>([
@@ -8,29 +20,30 @@ const trimmedSkillStrings = new Set<z.core.$ZodType>([
   tags.removeDefault().element,
 ])
 
-const skillInputJsonSchema = z.toJSONSchema(skillInputSchema, {
-  io: 'input',
-  override: ({ zodSchema, jsonSchema }) => {
-    if (
-      !trimmedSkillStrings.has(zodSchema) ||
-      jsonSchema.maxLength === undefined
-    )
-      return
+const inputJsonSchema = (schema: z.ZodType) =>
+  z.toJSONSchema(schema, {
+    io: 'input',
+    override: ({ zodSchema, jsonSchema }) => {
+      if (
+        !trimmedSkillStrings.has(zodSchema) ||
+        jsonSchema.maxLength === undefined
+      )
+        return
 
-    const { minLength = 0, maxLength } = jsonSchema
-    delete jsonSchema.minLength
-    delete jsonSchema.maxLength
-    jsonSchema.description = `The server trims this value with JavaScript String.prototype.trim() and requires ${minLength}–${maxLength} UTF-16 code units after trimming.`
-  },
-})
+      const { minLength = 0, maxLength } = jsonSchema
+      delete jsonSchema.minLength
+      delete jsonSchema.maxLength
+      jsonSchema.description = `The server trims this value with JavaScript String.prototype.trim() and requires ${minLength}–${maxLength} UTF-16 code units after trimming.`
+    },
+  })
 
 export const openApiDocument = {
   openapi: '3.1.0',
   info: {
     title: 'RLRPG Automation API',
-    version: '1.2.0',
+    version: '1.5.0',
     description:
-      'Discover and create fully configured skills, query complete XP history, and award XP from scripts or digital assistants. Reader and writer keys can read all history belonging to their user. Dates are inclusive calendar dates in the user timezone.',
+      'Discover and create fully configured skills, manage and log configured activities, query complete XP history, and award XP from scripts or digital assistants. Reader and writer keys can read all history belonging to their user. Dates are inclusive calendar dates in the user timezone.',
   },
   servers: [{ url: '/api/v1/automation' }],
   components: {
@@ -38,7 +51,9 @@ export const openApiDocument = {
       apiKey: { type: 'http', scheme: 'bearer', bearerFormat: 'RLRPG API key' },
     },
     schemas: {
-      SkillInput: skillInputJsonSchema,
+      SkillInput: inputJsonSchema(skillInputSchema),
+      ActivityCreate: inputJsonSchema(automationActivityCreateSchema),
+      ActivityUpdate: inputJsonSchema(automationActivityUpdateSchema),
       Skill: {
         type: 'object',
         required: [
@@ -50,6 +65,8 @@ export const openApiDocument = {
           'headerColor',
           'archived',
           'totalXp',
+          'streakCount',
+          'bestStreak',
           'level',
           'levelXp',
           'nextLevelXp',
@@ -64,6 +81,16 @@ export const openApiDocument = {
           headerColor: { type: 'string' },
           archived: { type: 'boolean' },
           totalXp: { type: 'integer' },
+          streakCount: {
+            type: 'integer',
+            description:
+              'Consecutive positive XP award days through today or yesterday in the account timezone.',
+          },
+          bestStreak: {
+            type: 'integer',
+            description:
+              'Longest run of positive XP award days through today, including linked XP.',
+          },
           level: { type: 'integer' },
           levelXp: { type: 'integer' },
           nextLevelXp: { type: 'integer' },
@@ -81,8 +108,10 @@ export const openApiDocument = {
           },
         },
       },
+      Activity: activitySchema,
       XpEntry: {
         type: 'object',
+        required: ['activityId'],
         properties: {
           id: { type: 'string', format: 'uuid' },
           skillId: { type: 'string', format: 'uuid' },
@@ -92,9 +121,13 @@ export const openApiDocument = {
           minutes: { type: ['integer', 'null'] },
           activity: { type: ['string', 'null'] },
           notes: { type: ['string', 'null'] },
+          activityId: {
+            type: ['string', 'null'],
+            description: 'Stable activity ULID for quick logs, otherwise null.',
+          },
           source: {
             type: 'string',
-            enum: ['manual', 'focus', 'automation', 'achievement'],
+            enum: entrySources,
           },
           origin: { type: ['string', 'null'] },
           createdAt: { type: 'string', format: 'date-time' },
@@ -202,6 +235,7 @@ export const openApiDocument = {
         },
       },
     },
+    ...activityPaths,
     '/xp-entries': {
       get: {
         operationId: 'queryXpHistory',
@@ -244,7 +278,7 @@ export const openApiDocument = {
             in: 'query',
             schema: {
               type: 'string',
-              enum: ['manual', 'focus', 'automation', 'achievement'],
+              enum: entrySources,
             },
           },
           {
@@ -293,13 +327,7 @@ export const openApiDocument = {
       post: {
         operationId: 'addXp',
         summary: 'Award XP to an active skill',
-        parameters: [
-          {
-            name: 'Idempotency-Key',
-            in: 'header',
-            schema: { type: 'string', maxLength: 200 },
-          },
-        ],
+        parameters: [idempotencyParameter],
         requestBody: {
           required: true,
           content: {
@@ -309,11 +337,8 @@ export const openApiDocument = {
           },
         },
         responses: {
-          '201': { description: 'XP entry created' },
-          '200': { description: 'Previously created idempotent entry' },
-          '409': {
-            description: 'Idempotency key reused with a different payload',
-          },
+          ...awardResponses,
+          '404': { description: 'Active skill not found' },
         },
       },
     },
@@ -330,14 +355,7 @@ export const openApiDocument = {
           },
         ],
         responses: {
-          '200': {
-            description: 'XP entry',
-            content: {
-              'application/json': {
-                schema: { $ref: '#/components/schemas/XpEntry' },
-              },
-            },
-          },
+          '200': xpResponse('XP entry'),
           '404': { description: 'Entry not found' },
         },
       },

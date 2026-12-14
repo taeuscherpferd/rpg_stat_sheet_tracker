@@ -1,5 +1,6 @@
 import type { FocusSettings } from '@rlrpg/shared/contracts'
-import { DEFAULT_MAXIMUM_MANUAL_XP, FocusRules } from '@rlrpg/shared/rules'
+import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
+import { FocusRules } from '@rlrpg/shared/focusRules'
 
 export interface TimerState {
   skillId: string

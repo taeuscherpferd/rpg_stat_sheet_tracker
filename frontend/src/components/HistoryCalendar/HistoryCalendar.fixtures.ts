@@ -42,6 +42,7 @@ export const calendarEntry = (
   minutes: 25,
   activity: 'Target practice',
   notes: 'A good session',
+  activityId: null,
   source: 'manual',
   origin: null,
   createdAt: '2026-11-23T12:00:00Z',

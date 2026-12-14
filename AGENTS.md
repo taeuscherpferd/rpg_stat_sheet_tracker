@@ -10,6 +10,7 @@ Instructions for coding in general, as well as for working on specific project t
 - Make sure to always make small reusable components when architecting. Do not get lazy. Sometimes it's unavoidable, but in most cases individual files should be no more than 100-400 lines of code
 - Avoid duplicating code like the plague. If you find code being duplicated more than even once, refactor that code so that it is only in one place and can be reused. This is especially important for business logic and jsx code. Even simple things like filtering an array should be considered for refactoring if they are being duplicated more than once.
 - Ensure that [README.md] is always up to date
+- One class per file — never define more than one class in a single file
 
 ## Project types
 
@@ -18,6 +19,7 @@ Instructions for coding in general, as well as for working on specific project t
 **General React guidelines:**
 
 - Do not use barrel files or reexport anything, unless the project being worked on is a library (in most cases it will not be)
+- Avoid spreading props and other objects when possible.
 
 **Tech stack:**
 All React projects should utilize the following tech stack:
@@ -89,3 +91,6 @@ export const MyComponent = ({myString}: MyComponentProps) => {...}
 - Avoid duplicating styles when possible
 - Make use of css variables for theming
 - NEVER use !important, always make selectors more specific or restructure. Do not use the !important tag
+
+# This Project
+- Make sure that all functionality maintains parity with the automation API so that the application can be used by both humans and agents equally as well

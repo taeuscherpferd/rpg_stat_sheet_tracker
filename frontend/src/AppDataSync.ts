@@ -1,5 +1,6 @@
 import type {
   AchievementResponse,
+  ActivityResponse,
   ApiKeyResponse,
   FocusSettings,
   SkillResponse,
@@ -10,6 +11,7 @@ import { api } from '@/api'
 import { AppSnapshotStore, type AppSnapshot } from '@/AppSnapshotStore'
 
 export interface RemoteAppData {
+  activities: ActivityResponse[]
   achievements?: AchievementResponse[]
   user: UserResponse
   skills: SkillResponse[]
@@ -25,7 +27,7 @@ export interface InitializedAppData extends RemoteAppData {
 
 export class AppDataSync {
   static async loadRemote(): Promise<RemoteAppData> {
-    const [user, skills, entries, settings, apiKeys, achievements] =
+    const [user, skills, entries, settings, apiKeys, achievements, activities] =
       await Promise.all([
         api.get<UserResponse>('/auth/me'),
         api.get<SkillResponse[]>('/skills'),
@@ -33,8 +35,10 @@ export class AppDataSync {
         api.get<FocusSettings>('/settings'),
         api.get<ApiKeyResponse[]>('/api-keys'),
         api.get<AchievementResponse[]>('/achievements'),
+        api.get<ActivityResponse[]>('/skill-activities'),
       ])
     return {
+      activities: activities.data,
       achievements: achievements.data,
       user: user.data,
       skills: skills.data,
@@ -47,7 +51,8 @@ export class AppDataSync {
   static async saveSnapshot(data: RemoteAppData): Promise<string> {
     const savedAt = new Date().toISOString()
     const snapshot: AppSnapshot = {
-      schemaVersion: 2,
+      schemaVersion: 3,
+      activities: data.activities,
       savedAt,
       achievements: data.achievements ?? [],
       user: data.user,
@@ -67,6 +72,7 @@ export class AppDataSync {
     const snapshot = await AppSnapshotStore.load()
     if (snapshot === null) return null
     return {
+      activities: snapshot.activities,
       achievements: snapshot.achievements ?? [],
       user: snapshot.user,
       skills: snapshot.skills,

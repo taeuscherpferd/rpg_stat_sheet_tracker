@@ -1,12 +1,12 @@
+import { DateRules } from '@rlrpg/shared/dateRules'
+
 export class AppLogic {
   static skillLabel(name: string, emoji: string | null): string {
     return emoji === null || emoji === '' ? name : `${name} ${emoji}`
   }
 
-  static today(): string {
-    const date = new Date()
-    const offset = date.getTimezoneOffset() * 60_000
-    return new Date(date.getTime() - offset).toISOString().slice(0, 10)
+  static today(timezone?: string): string {
+    return DateRules.today(timezone)
   }
 
   static suggestCode(name: string): string {

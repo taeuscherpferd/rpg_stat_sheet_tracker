@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { DateRules } from '@rlrpg/shared/dateRules'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import request from 'supertest'
 import { createApp } from './app.js'
 import { AppDatabase } from './database.js'
@@ -31,95 +32,62 @@ const setup = async (username = 'adventurer') => {
   }
 }
 
-it('edits streak marks on old activities, preserves omitted marks, and updates skill streaks', async () => {
+it('recalculates streaks after date edits and deletes, ignoring legacy flags', async () => {
   const { app, auth, skillId } = await setup()
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Denver',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(new Date())
-  const previous = new Date(`${today}T12:00:00Z`)
-  previous.setUTCDate(previous.getUTCDate() - 1)
-  const yesterday = previous.toISOString().slice(0, 10)
-  const input = {
-    date: today,
-    xp: 100,
-    activity: 'Old practice',
-    minutes: 15,
-    notes: 'Keep these notes',
-  }
-  const first = await request(app)
-    .post('/api/xp-entries')
-    .set(auth)
-    .send({ ...input, skillId })
-  const firstUrl = `/api/xp-entries/${first.body.id}`
-  expect(
-    (
-      await request(app)
-        .put(firstUrl)
-        .set(auth)
-        .send({ ...input, streak: true })
-    ).body.streak,
-  ).toBe(true)
-  expect(
-    (await request(app).get('/api/skills').set(auth)).body[0],
-  ).toMatchObject({ streakCount: 1, totalXp: 100 })
-  const preserved = await request(app)
-    .put(firstUrl)
-    .set(auth)
-    .send({ ...input, xp: 125 })
-  expect(preserved.body).toMatchObject({
-    streak: true,
-    xp: 125,
-    notes: 'Keep these notes',
+  const date = DateRules.today('America/Denver')
+  const post = () =>
+    request(app)
+      .post('/api/xp-entries')
+      .set(auth)
+      .send({ skillId, date, xp: 100, streak: false })
+      .expect(201)
+  const first = await post()
+  const second = await post()
+  const skill = async () =>
+    (await request(app).get('/api/skills').set(auth)).body[0]
+  expect(await skill()).toMatchObject({
+    streakCount: 1,
+    bestStreak: 1,
+    totalXp: 200,
   })
-  const second = await request(app)
-    .post('/api/xp-entries')
+  await request(app)
+    .put('/api/xp-entries/' + first.body.id)
     .set(auth)
-    .send({ ...input, skillId, streak: true })
-  const secondUrl = `/api/xp-entries/${second.body.id}`
-  expect(
-    (
-      await request(app)
-        .put(firstUrl)
-        .set(auth)
-        .send({ ...input, xp: 125, streak: false })
-    ).body.streak,
-  ).toBe(false)
-  expect(
-    (await request(app).get('/api/skills').set(auth)).body[0].streakCount,
-  ).toBe(1)
-  expect(
-    (
-      await request(app)
-        .put(secondUrl)
-        .set(auth)
-        .send({ ...input, streak: false })
-    ).body.streak,
-  ).toBe(false)
-  expect(
-    (await request(app).get('/api/skills').set(auth)).body[0].streakCount,
-  ).toBe(0)
-  expect(
-    (
-      await request(app)
-        .put(firstUrl)
-        .set(auth)
-        .send({ ...input, date: yesterday, xp: 125, streak: true })
-    ).status,
-  ).toBe(200)
-  expect(
-    (
-      await request(app)
-        .put(secondUrl)
-        .set(auth)
-        .send({ ...input, streak: true })
-    ).status,
-  ).toBe(200)
-  expect(
-    (await request(app).get('/api/skills').set(auth)).body[0],
-  ).toMatchObject({ streakCount: 2, totalXp: 225 })
+    .send({ date: DateRules.shiftDay(date, -1), xp: 125 })
+    .expect(200)
+  expect(await skill()).toMatchObject({
+    streakCount: 2,
+    bestStreak: 2,
+    totalXp: 225,
+  })
+  for (const entry of [first, second])
+    await request(app)
+      .delete('/api/xp-entries/' + entry.body.id)
+      .set(auth)
+      .expect(204)
+  expect(await skill()).toMatchObject({
+    streakCount: 0,
+    bestStreak: 0,
+    totalXp: 0,
+  })
+})
+
+it('keeps the account yesterday streak active when another timezone is already in December', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    vi.setSystemTime(new Date('2026-12-01T00:30:00Z'))
+    const { app, auth, skillId } = await setup()
+    const entry = await request(app)
+      .post('/api/xp-entries')
+      .set(auth)
+      .send({ skillId, date: '2026-11-29', xp: 100 })
+    expect(entry.status).toBe(201)
+    expect(entry.body).not.toHaveProperty('streak')
+    const skills = await request(app).get('/api/skills').set(auth)
+    expect(skills.body[0]).toMatchObject({ id: skillId, streakCount: 1 })
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 it('obtains once, snapshots linked rewards, and undoes through the XP ledger', async () => {
@@ -197,6 +165,9 @@ it('logs and undoes achievements with no XP reward', async () => {
   expect(
     (await request(app).get('/api/xp-entries').set(auth)).body[0],
   ).toMatchObject({ xp: 0, source: 'achievement' })
+  expect(
+    (await request(app).get('/api/skills').set(auth)).body[0],
+  ).toMatchObject({ streakCount: 0, bestStreak: 0 })
 })
 
 it('allows reader keys to query all sources with complete totals, dates and pagination', async () => {

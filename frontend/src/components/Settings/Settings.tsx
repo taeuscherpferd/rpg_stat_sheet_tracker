@@ -1,5 +1,5 @@
-import { HistoryView } from '@/components/HistoryView/HistoryView'
-import { type FormEvent, useMemo, useState } from 'react'
+import { HistoryPanel } from '@/components/HistoryPanel/HistoryPanel'
+import { type FormEvent, useState } from 'react'
 import {
   BookOpen,
   Copy,
@@ -11,15 +11,13 @@ import {
   Trash2,
   UserRound,
 } from 'lucide-react'
-import type { FocusSettings, XpEntryResponse } from '@rlrpg/shared/contracts'
-import { MAXIMUM_MANUAL_XP } from '@rlrpg/shared/rules'
+import type { FocusSettings } from '@rlrpg/shared/contracts'
+import { MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
 import { downloadExport } from '@/api'
 import { AccountSettings } from '@/components/AccountSettings/AccountSettings'
-import { HistoryEditDialog } from '@/components/Settings/HistoryEditDialog'
 import { useAppDispatch, useAppSelector } from '@/hooks'
 import {
   createApiKey,
-  deleteXp,
   logout,
   refreshData,
   revokeApiKey,
@@ -31,45 +29,20 @@ type SettingsTab = 'account' | 'practice' | 'history' | 'automation' | 'export'
 
 export const Settings = () => {
   const dispatch = useAppDispatch()
-  const { settings, entries, skills, apiKeys, user, connection } =
-    useAppSelector((state) => state.app)
+  const { settings, apiKeys, user, connection } = useAppSelector(
+    (state) => state.app,
+  )
   const offline = connection === 'offline'
   const [tab, setTab] = useState<SettingsTab>('practice')
   const [draft, setDraft] = useState<FocusSettings | null>(settings)
-  const [skillFilter, setSkillFilter] = useState('')
-  const [sourceFilter, setSourceFilter] = useState('')
-  const [fromDate, setFromDate] = useState('')
-  const [toDate, setToDate] = useState('')
-  const [editing, setEditing] = useState<XpEntryResponse | null>(null)
   const [keyName, setKeyName] = useState('')
   const [keyPreset, setKeyPreset] = useState<'reader' | 'writer'>('writer')
   const [newToken, setNewToken] = useState<string | null>(null)
-
-  const filteredEntries = useMemo(
-    () =>
-      entries.filter(
-        (entry) =>
-          (skillFilter === '' ||
-            entry.awards.some((award) => award.skillId === skillFilter)) &&
-          (sourceFilter === '' || entry.source === sourceFilter) &&
-          (fromDate === '' || entry.date >= fromDate) &&
-          (toDate === '' || entry.date <= toDate),
-      ),
-    [entries, fromDate, skillFilter, sourceFilter, toDate],
-  )
 
   const savePractice = async (event: FormEvent) => {
     event.preventDefault()
     if (draft === null) return
     await dispatch(saveSettings(draft)).unwrap()
-    await dispatch(refreshData())
-  }
-  const removeEntry = async (entry: XpEntryResponse) => {
-    if (
-      !window.confirm(`Delete the ${entry.xp} XP entry for ${entry.skillName}?`)
-    )
-      return
-    await dispatch(deleteXp(entry.id)).unwrap()
     await dispatch(refreshData())
   }
   const makeKey = async (event: FormEvent) => {
@@ -266,52 +239,7 @@ export const Settings = () => {
           {tab === 'history' && (
             <div>
               <h2>XP history</h2>
-              <div className={styles.filters}>
-                <select
-                  aria-label="Filter by skill"
-                  value={skillFilter}
-                  onChange={(event) => setSkillFilter(event.target.value)}
-                >
-                  <option value="">All skills</option>
-                  {skills.map((skill) => (
-                    <option key={skill.id} value={skill.id}>
-                      {skill.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="Filter by source"
-                  value={sourceFilter}
-                  onChange={(event) => setSourceFilter(event.target.value)}
-                >
-                  <option value="">All sources</option>
-                  <option value="manual">Manual</option>
-                  <option value="focus">Focused Practice</option>
-                  <option value="automation">Automation</option>
-                  <option value="achievement">Achievement</option>
-                </select>
-                <input
-                  aria-label="From date"
-                  type="date"
-                  value={fromDate}
-                  onChange={(event) => setFromDate(event.target.value)}
-                />
-                <input
-                  aria-label="To date"
-                  type="date"
-                  value={toDate}
-                  onChange={(event) => setToDate(event.target.value)}
-                />
-              </div>
-              <HistoryView
-                skills={skills}
-                streakEntries={entries}
-                entries={filteredEntries}
-                skillId={skillFilter || undefined}
-                offline={offline}
-                setEditing={setEditing}
-                removeEntry={removeEntry}
-              />
+              <HistoryPanel />
             </div>
           )}
           {tab === 'automation' && (
@@ -319,7 +247,9 @@ export const Settings = () => {
               <h2>Automation keys</h2>
               <p>
                 Create a key for scripts or assistants. The secret is only shown
-                once. Both presets can read skills and XP history.
+                once. Both presets can read skills, activity cards, and XP
+                history. Writers can create skills and award XP. They can also
+                create, edit, and delete activity cards.
               </p>
               {offline && (
                 <p role="status">
@@ -362,8 +292,8 @@ export const Settings = () => {
                       setKeyPreset(event.target.value as 'reader' | 'writer')
                     }
                   >
-                    <option value="writer">Create skills + award XP</option>
-                    <option value="reader">Skills + history reader</option>
+                    <option value="writer">Writer</option>
+                    <option value="reader">Reader</option>
                   </select>
                 </label>
                 <button
@@ -381,8 +311,8 @@ export const Settings = () => {
                       <strong>{key.name}</strong>
                       <small>
                         {key.preset === 'writer'
-                          ? 'Read skills and XP history, create skills, and award XP'
-                          : 'Read skills and XP history'}{' '}
+                          ? 'Writer · Create skills, manage activities, and award XP'
+                          : 'Reader · View skills, activities, and XP history'}{' '}
                         · …{key.prefix}
                       </small>
                     </span>
@@ -462,9 +392,6 @@ export const Settings = () => {
           )}
         </div>
       </div>
-      {editing !== null && (
-        <HistoryEditDialog entry={editing} onClose={() => setEditing(null)} />
-      )}
     </section>
   )
 }

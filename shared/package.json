@@ -9,10 +9,25 @@
       "types": "./dist/contracts.d.ts",
       "default": "./dist/contracts.js"
     },
-    "./rules": {
-      "source": "./src/rules.ts",
-      "types": "./dist/rules.d.ts",
-      "default": "./dist/rules.js"
+    "./progressionRules": {
+      "source": "./src/progressionRules.ts",
+      "types": "./dist/progressionRules.d.ts",
+      "default": "./dist/progressionRules.js"
+    },
+    "./focusRules": {
+      "source": "./src/focusRules.ts",
+      "types": "./dist/focusRules.d.ts",
+      "default": "./dist/focusRules.js"
+    },
+    "./dateRules": {
+      "source": "./src/dateRules.ts",
+      "types": "./dist/dateRules.d.ts",
+      "default": "./dist/dateRules.js"
+    },
+    "./streakRules": {
+      "source": "./src/streakRules.ts",
+      "types": "./dist/streakRules.d.ts",
+      "default": "./dist/streakRules.js"
     }
   },
   "scripts": {

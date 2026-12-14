@@ -26,21 +26,26 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('loads, saves, removes, and cancels streak edits while refreshing the calendar data', async () => {
+it('updates the history date without sending a streak flag', async () => {
   vi.stubGlobal('indexedDB', new IDBFactory())
-  let entry = calendarEntry({ date: AppLogic.today(), streak: false })
-  const saved: boolean[] = []
+  let entry = calendarEntry({
+    date: AppLogic.today(),
+    activityId: 'card',
+    source: 'activity',
+  })
+  const saved: string[] = []
   const adapter: AxiosAdapter = async (config) => {
     if (config.method === 'put' && config.url === `/xp-entries/${entry.id}`) {
-      const input = JSON.parse(config.data as string) as { streak: boolean }
-      saved.push(input.streak)
-      entry = { ...entry, streak: input.streak }
+      const input = JSON.parse(config.data as string) as { date: string }
+      expect(input).not.toHaveProperty('streak')
+      saved.push(input.date)
+      entry = { ...entry, date: input.date }
     }
     const data =
       config.url === '/auth/me'
         ? { id: 'editor-user', username: 'ranger', timezone: 'America/Denver' }
         : config.url === '/skills'
-          ? [{ ...calendarSkills[0], streakCount: entry.streak ? 1 : 0 }]
+          ? [{ ...calendarSkills[0], streakCount: 0 }]
           : config.url === '/xp-entries'
             ? [entry]
             : config.url === '/settings'
@@ -66,55 +71,19 @@ it('loads, saves, removes, and cancels streak edits while refreshing the calenda
   const store = createAppStore()
   await store.dispatch(initialize())
   const onClose = vi.fn()
-  let view = render(
-    <Provider store={store}>
-      <HistoryEditDialog entry={entry} onClose={onClose} />
-    </Provider>,
-  )
-  const toggle = screen.getByRole('button', {
-    name: 'Count this XP entry toward the skill streak',
-  })
-  expect(toggle).toHaveAttribute('aria-pressed', 'false')
-  fireEvent.click(toggle)
-  expect(toggle).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-  expect(saved).toEqual([true])
-  expect(store.getState().app.entries[0].streak).toBe(true)
-  expect(store.getState().app.skills[0].streakCount).toBe(1)
-  view.unmount()
-  view = render(
-    <Provider store={store}>
-      <HistoryEditDialog entry={entry} onClose={onClose} />
-    </Provider>,
-  )
-  expect(
-    screen.getByRole('button', {
-      name: 'Count this XP entry toward the skill streak',
-    }),
-  ).toHaveAttribute('aria-pressed', 'true')
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Count this XP entry toward the skill streak',
-    }),
-  )
-  fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
-  await waitFor(() => expect(onClose).toHaveBeenCalledTimes(2))
-  expect(saved).toEqual([true, false])
-  expect(store.getState().app.entries[0].streak).toBe(false)
-  expect(store.getState().app.skills[0].streakCount).toBe(0)
-  view.unmount()
   render(
     <Provider store={store}>
       <HistoryEditDialog entry={entry} onClose={onClose} />
     </Provider>,
   )
-  fireEvent.click(
-    screen.getByRole('button', {
-      name: 'Count this XP entry toward the skill streak',
-    }),
-  )
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(saved).toEqual([true, false])
-  expect(entry.streak).toBe(false)
+  fireEvent.change(screen.getByLabelText('Date'), {
+    target: { value: '2025-05-01' },
+  })
+  fireEvent.click(screen.getByText('Save changes'))
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+  expect(saved).toEqual(['2025-05-01'])
+  expect(store.getState().app.entries[0]).toMatchObject({
+    activityId: 'card',
+    date: '2025-05-01',
+  })
 })

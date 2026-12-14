@@ -2,9 +2,11 @@ import { IDBFactory } from 'fake-indexeddb'
 import { describe, expect, it } from 'vitest'
 import type { AppSnapshot } from '@/AppSnapshotStore'
 import { AppSnapshotStore } from '@/AppSnapshotStore'
+import { calendarEntry } from '@/components/HistoryCalendar/HistoryCalendar.fixtures'
 
 const snapshot: AppSnapshot = {
-  schemaVersion: 2,
+  schemaVersion: 3,
+  activities: [],
   savedAt: '2026-07-16T12:00:00.000Z',
   user: { id: 'user-1', username: 'ranger', timezone: 'America/Denver' },
   skills: [],
@@ -17,6 +19,26 @@ const snapshot: AppSnapshot = {
     naturalTwentyBonusPercent: 50,
     maximumManualXp: 2000,
   },
+}
+
+const saveStoredSnapshot = async (
+  factory: IDBFactory,
+  storedSnapshot: object,
+): Promise<void> => {
+  const database = await new Promise<IDBDatabase>((resolve, reject) => {
+    const request = factory.open('rlrpg-offline', 1)
+    request.addEventListener('upgradeneeded', () => {
+      request.result.createObjectStore('snapshots')
+    })
+    request.addEventListener('success', () => resolve(request.result))
+    request.addEventListener('error', () => reject(request.error))
+  })
+  const transaction = database.transaction('snapshots', 'readwrite')
+  transaction.objectStore('snapshots').put(storedSnapshot, 'current-user')
+  await new Promise<void>((resolve) =>
+    transaction.addEventListener('complete', () => resolve()),
+  )
+  database.close()
 }
 
 describe('AppSnapshotStore', () => {
@@ -54,24 +76,35 @@ describe('AppSnapshotStore', () => {
         naturalTwentyBonusPercent: 50,
       },
     }
-    const database = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = factory.open('rlrpg-offline', 1)
-      request.addEventListener('upgradeneeded', () => {
-        request.result.createObjectStore('snapshots')
-      })
-      request.addEventListener('success', () => resolve(request.result))
-      request.addEventListener('error', () => reject(request.error))
-    })
-    const transaction = database.transaction('snapshots', 'readwrite')
-    transaction.objectStore('snapshots').put(legacySnapshot, 'current-user')
-    await new Promise<void>((resolve) =>
-      transaction.addEventListener('complete', () => resolve()),
-    )
-    database.close()
+    await saveStoredSnapshot(factory, legacySnapshot)
 
     expect(await AppSnapshotStore.load(factory)).toMatchObject({
-      schemaVersion: 2,
+      schemaVersion: 3,
+      activities: [],
       settings: { maximumManualXp: 2000 },
     })
   })
+
+  it.each([1, 2] as const)(
+    'removes obsolete flags and fills missing activity IDs in version %s snapshots',
+    async (schemaVersion) => {
+      const factory = new IDBFactory()
+      const { activityId, ...legacyEntry } = calendarEntry()
+      expect(activityId).toBeNull()
+      await saveStoredSnapshot(factory, {
+        ...snapshot,
+        schemaVersion,
+        activities: undefined,
+        entries: [legacyEntry, { ...legacyEntry, streak: true }],
+      })
+      expect(await AppSnapshotStore.load(factory)).toMatchObject({
+        activities: [],
+        schemaVersion: 3,
+      })
+      expect((await AppSnapshotStore.load(factory))?.entries).toEqual([
+        calendarEntry(),
+        calendarEntry(),
+      ])
+    },
+  )
 })

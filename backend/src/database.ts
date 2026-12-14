@@ -7,7 +7,9 @@ import type {
   XpAwardResponse,
   XpEntryResponse,
 } from '@rlrpg/shared/contracts'
-import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/rules'
+import { DateRules } from '@rlrpg/shared/dateRules'
+import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
+import { StreakRules } from '@rlrpg/shared/streakRules'
 import { ProgressionLogic } from './Progression.logic.js'
 
 interface SkillRow {
@@ -37,7 +39,7 @@ interface EntryRow {
   minutes: number | null
   activity: string | null
   notes: string | null
-  streak: number
+  activity_id: string | null
   source: 'manual' | 'focus' | 'automation'
   origin: string | null
   created_at: string
@@ -71,7 +73,7 @@ export class AppDatabase {
     this.connection = new DatabaseSync(filename, { timeout: 5000 })
     this.connection.exec('PRAGMA foreign_keys = ON')
     this.connection.exec('PRAGMA journal_mode = WAL')
-    this.migrate()
+    this.transaction(() => this.migrate())
   }
 
   close(): void {
@@ -79,13 +81,16 @@ export class AppDatabase {
   }
 
   transaction<Result>(operation: () => Result): Result {
-    this.connection.exec('BEGIN IMMEDIATE')
+    const nested = this.connection.isTransaction
+    this.connection.exec(nested ? 'SAVEPOINT nested_write' : 'BEGIN IMMEDIATE')
     try {
       const result = operation()
-      this.connection.exec('COMMIT')
+      this.connection.exec(nested ? 'RELEASE nested_write' : 'COMMIT')
       return result
     } catch (error) {
-      this.connection.exec('ROLLBACK')
+      this.connection.exec(
+        nested ? 'ROLLBACK TO nested_write; RELEASE nested_write' : 'ROLLBACK',
+      )
       throw error
     }
   }
@@ -119,7 +124,6 @@ export class AppDatabase {
         id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE RESTRICT, date TEXT NOT NULL,
         xp INTEGER NOT NULL, minutes INTEGER, activity TEXT, notes TEXT,
-        streak INTEGER NOT NULL DEFAULT 0,
         source TEXT NOT NULL CHECK(source IN ('manual','focus','automation')),
         origin TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
       );
@@ -173,10 +177,26 @@ export class AppDatabase {
         'ALTER TABLE xp_entries ADD COLUMN achievement_id TEXT',
       )
     }
-    if (!entryColumns.some((column) => column.name === 'streak')) {
+    this.connection.exec(`
+      CREATE TABLE IF NOT EXISTS skill_activities (
+        id TEXT PRIMARY KEY, skill_id TEXT NOT NULL REFERENCES skills(id) ON DELETE CASCADE,
+        name TEXT NOT NULL, xp INTEGER NOT NULL CHECK(xp > 0),
+        position INTEGER NOT NULL, removed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_activities_skill ON skill_activities(skill_id, position);
+      CREATE INDEX IF NOT EXISTS idx_awards_entry ON xp_awards(entry_id);
+    `)
+    if (!entryColumns.some((column) => column.name === 'activity_id')) {
       this.connection.exec(
-        'ALTER TABLE xp_entries ADD COLUMN streak INTEGER NOT NULL DEFAULT 0',
+        'ALTER TABLE xp_entries ADD COLUMN activity_id TEXT REFERENCES skill_activities(id)',
       )
+    }
+    if (entryColumns.some((column) => column.name === 'streak')) {
+      this.connection.exec(`
+        DROP TRIGGER IF EXISTS xp_entries_streak_insert;
+        DROP TRIGGER IF EXISTS xp_entries_streak_update;
+        ALTER TABLE xp_entries DROP COLUMN streak;
+      `)
     }
     const skillColumns = this.connection
       .prepare('PRAGMA table_info(skills)')
@@ -200,10 +220,8 @@ export class AppDatabase {
       this.connection.exec(
         "ALTER TABLE skills ADD COLUMN xp_bar_color TEXT NOT NULL DEFAULT '#527260'",
       )
+      this.connection.exec('UPDATE skills SET xp_bar_color = header_color')
     }
-    this.connection.exec(
-      'UPDATE skills SET xp_bar_color = header_color WHERE xp_bar_color != header_color',
-    )
     const settingsColumns = this.connection
       .prepare('PRAGMA table_info(focus_settings)')
       .all() as SqlRow<TableInfoRow>[]
@@ -241,23 +259,16 @@ export class AppDatabase {
     const user = this.connection
       .prepare('SELECT timezone FROM users WHERE id = ?')
       .get(userId) as { timezone: string }
-    const markedDays = this.connection
+    const days = this.connection
       .prepare(
-        'SELECT skill_id, date FROM xp_entries WHERE user_id = ? AND streak = 1 ORDER BY date DESC',
+        `
+      SELECT DISTINCT a.skill_id AS skillId, e.date
+      FROM xp_entries e JOIN xp_awards a ON a.entry_id = e.id
+      WHERE e.user_id = ? AND a.amount > 0
+    `,
       )
-      .all(userId) as SqlRow<{ skill_id: string; date: string }>[]
-    const datesBySkill = new Map<string, Set<string>>()
-    for (const day of markedDays) {
-      const dates = datesBySkill.get(day.skill_id) ?? new Set<string>()
-      dates.add(day.date)
-      datesBySkill.set(day.skill_id, dates)
-    }
-    const today = new Intl.DateTimeFormat('en-CA', {
-      timeZone: user.timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date())
+      .all(userId) as SqlRow<{ skillId: string; date: string }>[]
+    const streaks = StreakRules.bySkill(days, DateRules.today(user.timezone))
 
     return rows.map((row) => {
       const progression = ProgressionLogic.fromTotalXp(row.total_xp)
@@ -270,7 +281,7 @@ export class AppDatabase {
         headerColor: row.header_color,
         archived: row.archived_at !== null,
         totalXp: row.total_xp,
-        streakCount: this.currentStreak(datesBySkill.get(row.id), today),
+        ...(streaks.get(row.id) ?? { streakCount: 0, bestStreak: 0 }),
         ...progression,
         links: links
           .filter((link) => link.source_skill_id === row.id)
@@ -316,6 +327,8 @@ export class AppDatabase {
       )
       .all(userId) as SqlRow<RollRow>[]
 
+    const awardsByEntry = Map.groupBy(awards, (award) => award.entry_id)
+    const rollsByEntry = Map.groupBy(rolls, (roll) => roll.entry_id)
     return entries.map((entry) => ({
       id: entry.id,
       skillId: entry.skill_id,
@@ -325,42 +338,25 @@ export class AppDatabase {
       minutes: entry.minutes,
       activity: entry.activity,
       notes: entry.notes,
-      streak: entry.streak === 1,
-      source: entry.achievement_id === null ? entry.source : 'achievement',
+      activityId: entry.activity_id,
+      source: entry.activity_id
+        ? 'activity'
+        : entry.achievement_id
+          ? 'achievement'
+          : entry.source,
       origin: entry.origin,
       createdAt: entry.created_at,
-      awards: awards
-        .filter((award) => award.entry_id === entry.id)
-        .map((award): XpAwardResponse => ({
+      awards: (awardsByEntry.get(entry.id) ?? []).map(
+        (award): XpAwardResponse => ({
           skillId: award.skill_id,
           skillName: award.skill_name,
           amount: award.amount,
           kind: award.kind,
           percentage: award.percentage,
-        })),
-      rolls: rolls
-        .filter((roll) => roll.entry_id === entry.id)
-        .map((roll) => roll.roll),
+        }),
+      ),
+      rolls: (rollsByEntry.get(entry.id) ?? []).map((roll) => roll.roll),
     }))
-  }
-
-  private currentStreak(dates: Set<string> | undefined, today: string): number {
-    if (dates === undefined || dates.size === 0) return 0
-    const yesterdayDate = new Date(`${today}T00:00:00.000Z`)
-    yesterdayDate.setUTCDate(yesterdayDate.getUTCDate() - 1)
-    let currentDate = dates.has(today)
-      ? today
-      : yesterdayDate.toISOString().slice(0, 10)
-    if (!dates.has(currentDate)) return 0
-
-    let streakCount = 0
-    while (dates.has(currentDate)) {
-      streakCount += 1
-      const previousDate = new Date(`${currentDate}T00:00:00.000Z`)
-      previousDate.setUTCDate(previousDate.getUTCDate() - 1)
-      currentDate = previousDate.toISOString().slice(0, 10)
-    }
-    return streakCount
   }
 
   listAchievements(userId: string, skillId?: string): AchievementResponse[] {

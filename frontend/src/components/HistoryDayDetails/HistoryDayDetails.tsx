@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef, type ComponentProps } from 'react'
 import type { SkillResponse } from '@rlrpg/shared/contracts'
-import { ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
+import { FileText, ArrowLeft, ChevronLeft, ChevronRight } from 'lucide-react'
 import { HistoryList } from '@/components/Settings/HistoryList'
+import { DateRules } from '@rlrpg/shared/dateRules'
 import { HistoryCalendarLogic } from '@/components/HistoryCalendar/HistoryCalendar.logic'
 import { StreakBadge } from '@/components/StreakBadge/StreakBadge'
 import styles from './HistoryDayDetails.module.scss'
@@ -35,7 +36,7 @@ export const HistoryDayDetails = ({
     props.skillId,
   )
   useEffect(() => {
-    sectionRef.current?.scrollIntoView?.({ block: 'start' })
+    sectionRef.current?.scrollIntoView?.({ block: 'nearest' })
     headingRef.current?.focus({ preventScroll: true })
   }, [date])
 
@@ -46,35 +47,35 @@ export const HistoryDayDetails = ({
       aria-labelledby={headingId}
     >
       <div className={styles.toolbar}>
-        <button type="button" onClick={onBack}>
-          <ArrowLeft size={16} /> Back to calendar
+        <button type="button" aria-label="Back to calendar" onClick={onBack}>
+          <ArrowLeft size={16} /> Calendar
         </button>
+        <h3 id={headingId} ref={headingRef} tabIndex={-1}>
+          {HistoryCalendarLogic.label(date, 'day')}
+        </h3>
         <div>
           <button
             type="button"
             aria-label="Previous day"
-            onClick={() =>
-              onChangeDate(HistoryCalendarLogic.shiftDay(date, -1))
-            }
+            onClick={() => onChangeDate(DateRules.shiftDay(date, -1))}
           >
             <ChevronLeft size={18} />
           </button>
           <button
             type="button"
             aria-label="Next day"
-            onClick={() => onChangeDate(HistoryCalendarLogic.shiftDay(date, 1))}
+            onClick={() => onChangeDate(DateRules.shiftDay(date, 1))}
           >
             <ChevronRight size={18} />
           </button>
         </div>
       </div>
-      <h3 id={headingId} ref={headingRef} tabIndex={-1}>
-        {HistoryCalendarLogic.label(date, 'day')}
-      </h3>
       <div className={styles.summary}>
-        <span>
-          <StreakBadge count={streakCount} /> day streak
-        </span>
+        {streakCount > 0 && (
+          <span>
+            <StreakBadge count={streakCount} />
+          </span>
+        )}
         <span>
           <strong>{xp.toLocaleString()}</strong> XP earned
         </span>
@@ -83,18 +84,21 @@ export const HistoryDayDetails = ({
           {props.entries.length === 1 ? 'entry' : 'entries'}
         </span>
       </div>
-      <div className={styles.skills}>
-        {daySkills.map((skill) => (
-          <span key={skill.id}>
-            <span aria-hidden="true">{skill.emoji}</span> {skill.name}
-          </span>
-        ))}
-      </div>
+      {!props.skillId && daySkills.length > 0 && (
+        <div className={styles.skills}>
+          {daySkills.map((skill) => (
+            <span key={skill.id}>
+              <span aria-hidden="true">{skill.emoji}</span> {skill.name}
+            </span>
+          ))}
+        </div>
+      )}
       {props.entries.length > 0 ? (
         <HistoryList {...props} expandedDetails />
       ) : (
         <p className={styles.empty}>
-          No entries for this day match your filters.
+          <FileText size={32} strokeWidth={1.2} />
+          No entries for this day.
         </p>
       )}
     </section>

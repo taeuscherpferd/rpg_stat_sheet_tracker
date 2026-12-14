@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { MAXIMUM_MANUAL_XP } from './rules.js'
+import { MAXIMUM_MANUAL_XP } from './progressionRules.js'
 
 export const skillCodeSchema = z.string().regex(/^[A-Z0-9]{3}$/)
-export const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+export const dateSchema = z.iso.date()
 
 export const registerSchema = z.object({
   username: z.string().trim().min(3).max(40),
@@ -52,11 +52,10 @@ export const manualEntrySchema = z.object({
   minutes: z.number().int().positive().max(100_000).nullable().optional(),
   activity: z.string().trim().max(120).nullable().optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
-  streak: z.boolean().optional(),
 })
 
 export const automationEntrySchema = manualEntrySchema
-  .omit({ skillId: true, date: true, streak: true })
+  .omit({ skillId: true, date: true })
   .extend({
     skillId: z.string().uuid().optional(),
     skillCode: skillCodeSchema.optional(),
@@ -119,6 +118,7 @@ export interface SkillResponse {
   levelXp: number
   nextLevelXp: number
   streakCount?: number
+  bestStreak?: number
   links: SkillLinkResponse[]
 }
 
@@ -139,8 +139,8 @@ export interface XpEntryResponse {
   minutes: number | null
   activity: string | null
   notes: string | null
-  streak?: boolean
-  source: 'manual' | 'focus' | 'automation' | 'achievement'
+  activityId: string | null
+  source: (typeof entrySources)[number]
   origin: string | null
   createdAt: string
   awards: XpAwardResponse[]
@@ -156,6 +156,34 @@ export interface ApiKeyResponse {
   preset: 'reader' | 'writer'
   createdAt: string
   lastUsedAt: string | null
+}
+
+export const entrySources = [
+  'manual',
+  'activity',
+  'focus',
+  'automation',
+  'achievement',
+] as const
+
+export const activityInputSchema = z.object({
+  name: skillInputSchema.shape.name,
+  xp: manualEntrySchema.shape.xp,
+})
+export const automationActivityUpdateSchema = activityInputSchema.strict()
+export const automationActivityCreateSchema = z.union([
+  automationActivityUpdateSchema.extend({
+    skillId: manualEntrySchema.shape.skillId,
+  }),
+  automationActivityUpdateSchema.extend({ skillCode: skillCodeSchema }),
+])
+export type ActivityCreateInput = z.infer<typeof automationActivityCreateSchema>
+
+export const activityOrderSchema = z.object({ ids: z.array(z.ulid()) })
+export type ActivityInput = z.infer<typeof activityInputSchema>
+export interface ActivityResponse extends ActivityInput {
+  id: string
+  skillId: string
 }
 
 export const achievementInputSchema = z.object({
@@ -197,7 +225,7 @@ export const historyQuerySchema = z
     from: dateSchema.optional(),
     to: dateSchema.optional(),
     activity: z.string().trim().max(120).optional(),
-    source: z.enum(['manual', 'focus', 'automation', 'achievement']).optional(),
+    source: z.enum(entrySources).optional(),
     limit: z.coerce.number().int().min(1).max(500).default(100),
     offset: z.coerce.number().int().min(0).default(0),
   })
