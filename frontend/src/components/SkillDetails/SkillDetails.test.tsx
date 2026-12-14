@@ -254,13 +254,30 @@ it('shows the same current streak on the card and skill calendar across account 
   rerender(
     <SkillCard skill={{ ...loadedSkill, streakCount: 0, bestStreak: 7 }} />,
   )
-  const zero = screen.getByRole('button', { name: '0 day streak' })
-  fireEvent.mouseEnter(zero)
-  expect(screen.getByRole('tooltip')).toHaveTextContent('Current:0Best:7')
-  fireEvent.mouseLeave(zero)
-  expect(screen.queryByRole('tooltip')).toBeNull()
-  fireEvent.click(zero)
-  expect(screen.getByRole('tooltip')).toBeVisible()
-  fireEvent.keyDown(document, { key: 'Escape' })
-  expect(screen.queryByRole('tooltip')).toBeNull()
+  expect(
+    screen.queryByRole('button', { name: '0 day streak' }),
+  ).toBeNull()
+})
+
+it('hides the fire icon and count at zero or negative and shows it at one', () => {
+  const values = [-1, 0, 1]
+  for (const streakCount of values) {
+    const { unmount } = render(
+      <Provider store={createAppStore()}>
+        <SkillCard
+          skill={{ ...skill, streakCount, bestStreak: 7 }}
+        />
+        <SkillDetails
+          skill={{ ...skill, streakCount, bestStreak: 7 }}
+          onClose={() => {}}
+        />
+      </Provider>,
+    )
+    const badges = screen.queryAllByRole('button', {
+      name: `${streakCount} day streak`,
+    })
+    expect(badges).toHaveLength(streakCount > 0 ? 2 : 0)
+    if (streakCount > 0) expect(badges[0]).toBeVisible()
+    unmount()
+  }
 })

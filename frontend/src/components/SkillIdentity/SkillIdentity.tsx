@@ -26,7 +26,9 @@ export const SkillIdentity = ({
         </Name>
         <div className={styles.meta}>
           <small>{skill.code}</small>
-          <StreakBadge count={streak} best={skill.bestStreak ?? streak} />
+          {streak > 0 && (
+            <StreakBadge count={streak} best={skill.bestStreak ?? streak} />
+          )}
         </div>
       </div>
       <span className={styles.level}>

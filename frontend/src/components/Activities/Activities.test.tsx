@@ -186,6 +186,7 @@ it('only awards from the XP button, refreshes existing totals and restores read-
   expect(modal.getAllByText('0 today')).toHaveLength(2)
   vi.setSystemTime(new Date('2027-01-02T07:00:01Z'))
   fireEvent.focus(window)
-  fireEvent.click(modal.getByRole('button', { name: '0 day streak' }))
-  expect(modal.getByRole('tooltip')).toHaveTextContent('Current:0Best:1')
+  expect(
+    modal.queryByRole('button', { name: '0 day streak' }),
+  ).toBeNull()
 })
