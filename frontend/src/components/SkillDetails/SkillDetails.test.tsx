@@ -254,9 +254,7 @@ it('shows the same current streak on the card and skill calendar across account 
   rerender(
     <SkillCard skill={{ ...loadedSkill, streakCount: 0, bestStreak: 7 }} />,
   )
-  expect(
-    screen.queryByRole('button', { name: '0 day streak' }),
-  ).toBeNull()
+  expect(screen.queryByRole('button', { name: '0 day streak' })).toBeNull()
 })
 
 it('hides the fire icon and count at zero or negative and shows it at one', () => {
@@ -264,9 +262,7 @@ it('hides the fire icon and count at zero or negative and shows it at one', () =
   for (const streakCount of values) {
     const { unmount } = render(
       <Provider store={createAppStore()}>
-        <SkillCard
-          skill={{ ...skill, streakCount, bestStreak: 7 }}
-        />
+        <SkillCard skill={{ ...skill, streakCount, bestStreak: 7 }} />
         <SkillDetails
           skill={{ ...skill, streakCount, bestStreak: 7 }}
           onClose={() => {}}
