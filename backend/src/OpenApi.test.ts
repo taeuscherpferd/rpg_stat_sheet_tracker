@@ -73,3 +73,57 @@ describe('OpenAPI skill creation response', () => {
     )
   })
 })
+
+it('publishes activity discovery and retryable logging for automation clients', () => {
+  const { paths, components } = openApiDocument
+  const list = paths['/activities'].get
+  const log = paths['/activities/{activityId}/log'].post
+  expect(list.operationId).toBe('listActivities')
+  expect(
+    list.responses[200].content['application/json'].schema.items.$ref,
+  ).toBe('#/components/schemas/Activity')
+  expect(components.schemas.Activity.required).toEqual([
+    'id',
+    'skillId',
+    'name',
+    'xp',
+  ])
+  expect(log.operationId).toBe('logActivity')
+  expect(log.parameters).toMatchObject([
+    { name: 'activityId', in: 'path', required: true },
+    { name: 'Idempotency-Key', in: 'header' },
+  ])
+  for (const status of [200, 201] as const)
+    expect(log.responses[status].content['application/json'].schema.$ref).toBe(
+      '#/components/schemas/XpEntry',
+    )
+})
+
+it('publishes writer operations and distinguishes creation from replacement', () => {
+  const { paths, components } = openApiDocument
+  const create = paths['/activities'].post
+  const card = paths['/activities/{activityId}']
+  expect(create.operationId).toBe('createActivity')
+  expect(card.put.operationId).toBe('updateActivity')
+  expect(card.delete.operationId).toBe('deleteActivity')
+  for (const operation of [create, card.put, card.delete])
+    expect(operation.responses[403]).toBeDefined()
+  expect(create.requestBody.content['application/json'].schema.$ref).toBe(
+    '#/components/schemas/ActivityCreate',
+  )
+  expect(card.put.requestBody.content['application/json'].schema.$ref).toBe(
+    '#/components/schemas/ActivityUpdate',
+  )
+  const createSchema = z.fromJSONSchema(components.schemas.ActivityCreate)
+  const updateSchema = z.fromJSONSchema(components.schemas.ActivityUpdate)
+  const cardFields = { name: 'Review', xp: 50 }
+  const target = { skillCode: 'KOR' }
+  expect(createSchema.safeParse({ ...cardFields, ...target }).success).toBe(
+    true,
+  )
+  expect(createSchema.safeParse(cardFields).success).toBe(false)
+  expect(updateSchema.safeParse(cardFields).success).toBe(true)
+  expect(updateSchema.safeParse({ ...cardFields, ...target }).success).toBe(
+    false,
+  )
+})

@@ -4,8 +4,10 @@ import {
 } from '@/components/XpCelebration/XpCelebration.logic'
 import type { SkillResponse } from '@rlrpg/shared/contracts'
 import { Link2, Pencil, Plus } from 'lucide-react'
+import { SkillProgress } from '@/components/SkillProgress/SkillProgress'
+import { SkillIdentity } from '@/components/SkillIdentity/SkillIdentity'
 import type { CustomPropertyStyle } from '@/types/style'
-import { SkillCardLogic } from './SkillCard.logic'
+import { SkillCardLogic } from '@/components/SkillCard/SkillCard.logic'
 import styles from './SkillCard.module.scss'
 
 interface SkillCardProps {
@@ -32,40 +34,23 @@ export const SkillCard = ({
     animatedProgress,
     awardedXp,
   )
-  const progressPercent =
-    animatedProgress?.fillPercent ??
-    SkillCardLogic.progressPercent(displayedProgress)
   const content = (
     <>
-      <span className={styles.icon}>
-        {skill.emoji ?? skill.code.slice(0, 1)}
-      </span>
-      <span className={styles.identity}>
-        <strong>{skill.name}</strong>
-        <small>{skill.code}</small>
-      </span>
-      <span className={styles.level}>
-        Level <strong>{displayedProgress.level}</strong>
-      </span>
-      <span
-        className={`${styles.progress} ${animatedProgress?.animate === true ? styles.progressAnimating : ''}`}
-      >
-        <span
-          className={styles.track}
-          role="progressbar"
-          aria-label={`${skill.name} level progress`}
-          aria-valuemin={0}
-          aria-valuemax={displayedProgress.nextLevelXp}
-          aria-valuenow={displayedProgress.levelXp}
-        >
-          <span className={styles.progressFill} />
-        </span>
-        {awardedXp !== undefined && (
-          <small className={styles.xpGain}>
-            +{awardedXp.amount.toLocaleString()} XP
-          </small>
-        )}
-      </span>
+      {onDetails && (
+        <button
+          type="button"
+          aria-label={`${skill.name} ${skill.code} details`}
+          className={styles.open}
+          onClick={() => onDetails(skill)}
+        />
+      )}
+      <SkillIdentity skill={skill} level={displayedProgress.level} />
+      <SkillProgress
+        skillName={skill.name}
+        progress={displayedProgress}
+        animatedProgress={animatedProgress}
+        awardedXp={awardedXp}
+      />
       {skill.tags.length > 0 && (
         <span className={styles.tags}>
           {skill.tags.map((tag) => (
@@ -82,22 +67,10 @@ export const SkillCard = ({
       style={
         {
           '--skill-color': skill.headerColor,
-          '--skill-progress': `${progressPercent}%`,
-          '--skill-progress-duration': `${animatedProgress?.transitionMs ?? 0}ms`,
         } as CustomPropertyStyle
       }
     >
-      {onDetails === undefined ? (
-        <div className={styles.mainAction}>{content}</div>
-      ) : (
-        <button
-          className={styles.mainAction}
-          type="button"
-          onClick={() => onDetails(skill)}
-        >
-          {content}
-        </button>
-      )}
+      <div className={styles.mainAction}>{content}</div>
       <div className={styles.actions}>
         {onEdit !== undefined && (
           <button

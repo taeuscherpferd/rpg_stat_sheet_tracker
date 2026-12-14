@@ -1,3 +1,4 @@
+import { DomainError } from './DomainError.js'
 import { randomUUID } from 'node:crypto'
 import type { SQLOutputValue, StatementResultingChanges } from 'node:sqlite'
 import type { FocusSettings, XpEntryResponse } from '@rlrpg/shared/contracts'
@@ -28,16 +29,6 @@ interface LinkSnapshotRow {
 }
 
 type SqlRow<Row> = Row & Record<string, SQLOutputValue>
-
-export class DomainError extends Error {
-  constructor(
-    message: string,
-    readonly status = 400,
-    readonly code = 'INVALID_REQUEST',
-  ) {
-    super(message)
-  }
-}
 
 export class LedgerService {
   constructor(private readonly database: AppDatabase) {}
@@ -148,7 +139,7 @@ export class LedgerService {
 
   createEntry(
     userId: string,
-    input: EntryUpdate & { skillId: string },
+    input: EntryUpdate & { skillId: string; activityId?: string },
     source: 'manual' | 'automation',
     origin: string | null,
   ): XpEntryResponse {
@@ -296,7 +287,7 @@ export class LedgerService {
       )
   }
 
-  private requireAllowedManualXp(userId: string, xp: number): void {
+  requireAllowedManualXp(userId: string, xp: number): void {
     const maximumManualXp = this.database.getSettings(userId).maximumManualXp
     if (xp <= maximumManualXp) return
 
@@ -396,16 +387,18 @@ export class LedgerService {
     }
   }
 
-  private requireSkill(
+  requireSkill(
     userId: string,
-    skillId: string,
+    identifier: string | { skillCode: string },
     allowArchived: boolean,
   ): OwnedSkillRow {
+    const byId = typeof identifier === 'string'
     const skill = this.database.connection
       .prepare(
-        'SELECT id, archived_at FROM skills WHERE id = ? AND user_id = ?',
+        `SELECT id, archived_at FROM skills WHERE ${byId ? 'id' : 'code'} = ? AND user_id = ?`,
       )
-      .get(skillId, userId) as OwnedSkillRow | undefined
+      .get(byId ? identifier : identifier.skillCode, userId) as
+      OwnedSkillRow | undefined
     if (skill === undefined)
       throw new DomainError('Skill not found', 404, 'SKILL_NOT_FOUND')
     if (!allowArchived && skill.archived_at !== null) {
@@ -430,7 +423,7 @@ export class LedgerService {
   private insertEntry(
     id: string,
     userId: string,
-    input: EntryUpdate & { skillId: string },
+    input: EntryUpdate & { skillId: string; activityId?: string },
     source: 'manual' | 'focus' | 'automation',
     origin: string | null,
   ): void {
@@ -439,8 +432,8 @@ export class LedgerService {
       .prepare(
         `
       INSERT INTO xp_entries
-        (id, user_id, skill_id, date, xp, minutes, activity, notes, source, origin, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, user_id, skill_id, date, xp, minutes, activity, notes, activity_id, source, origin, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `,
       )
       .run(
@@ -452,6 +445,7 @@ export class LedgerService {
         input.minutes ?? null,
         input.activity ?? null,
         input.notes ?? null,
+        input.activityId ?? null,
         source,
         origin,
         now,

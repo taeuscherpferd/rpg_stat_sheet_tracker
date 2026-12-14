@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import type { SkillResponse } from '@rlrpg/shared/contracts'
-import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/rules'
+import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
 import { api } from '@/api'
 import { AppLogic } from '@/components/App/App.logic'
+import { WholeNumberInput } from '@/components/WholeNumberInput/WholeNumberInput'
 import { Modal } from '@/components/Modal/Modal'
 import {
   XpCelebrationLogic,
@@ -20,9 +21,9 @@ interface XpDialogProps {
 
 export const XpDialog = ({ skill, onClose, onXpAwarded }: XpDialogProps) => {
   const dispatch = useAppDispatch()
-  const { settings, connection } = useAppSelector((state) => state.app)
+  const { settings, connection, user } = useAppSelector((state) => state.app)
   const offline = connection === 'offline'
-  const [date, setDate] = useState(AppLogic.today())
+  const [date, setDate] = useState(AppLogic.today(user?.timezone))
   const [xp, setXp] = useState('')
   const [minutes, setMinutes] = useState('')
   const [activity, setActivity] = useState('')
@@ -85,14 +86,13 @@ export const XpDialog = ({ skill, onClose, onXpAwarded }: XpDialogProps) => {
           </label>
           <label>
             XP gained
-            <input
+            <WholeNumberInput
               required
               autoFocus
-              type="number"
               min={1}
               max={settings?.maximumManualXp ?? DEFAULT_MAXIMUM_MANUAL_XP}
               value={xp}
-              onChange={(event) => setXp(event.target.value)}
+              onValueChange={setXp}
             />
           </label>
         </div>

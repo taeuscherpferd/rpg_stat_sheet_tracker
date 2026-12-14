@@ -9,6 +9,7 @@ import {
 } from '@reduxjs/toolkit'
 import type {
   AchievementResponse,
+  ActivityResponse,
   ApiKeyResponse,
   FocusSettings,
   SkillResponse,
@@ -35,6 +36,7 @@ interface ApiKeyCreated {
 }
 
 interface AppState {
+  activities: ActivityResponse[]
   achievements: AchievementResponse[]
   user: UserResponse | null
   skills: SkillResponse[]
@@ -50,6 +52,7 @@ interface AppState {
 }
 
 const initialState: AppState = {
+  activities: [],
   achievements: [],
   user: null,
   skills: [],

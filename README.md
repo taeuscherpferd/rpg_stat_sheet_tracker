@@ -35,7 +35,7 @@ application shell, fonts, icons, and visual assets, but deliberately excludes al
 outside local development; `localhost` is the only HTTP exception.
 
 After one successful authenticated load, the frontend saves a versioned snapshot
-of the user profile, skills, XP history, and Focused Practice settings in
+of the user profile, skills, activities, achievements, XP history, and Focused Practice settings in
 IndexedDB. If the server cannot be reached later, the app opens that snapshot in
 read-only mode and shows when it was last synchronized. API key metadata is not
 saved offline. Write controls and exports remain unavailable until connectivity
@@ -164,7 +164,7 @@ the application before installing the PWA from another device.
 
 ## Automation API
 
-Under Settings → Automation, choose **Create skills + award XP** to create a writer key. Existing writer keys also have these permissions and can be reused. The key is displayed once and stored only as a hash. Interactive documentation is available at `/api/docs`; the OpenAPI document is `/api/openapi.json`.
+Under Settings → Automation, choose **Writer** to create a key that can create skills, manage activity cards, and award XP. Existing writer keys also have these permissions. The key is displayed once and stored only as a hash. Interactive documentation is available at `/api/docs`; the OpenAPI document is `/api/openapi.json`.
 
 Discover a skill:
 
@@ -206,7 +206,47 @@ curl -X POST "http://localhost:3000/api/v1/automation/xp-entries" \
   -d '{"skillCode":"KOR","xp":50,"activity":"Anki deck completion"}'
 ```
 
-An assistant should call `listSkills` first, select the stable skill UUID or unique three-character code, and then call `addXp`. Reusing an idempotency key with the same payload returns the original entry; changing the payload returns HTTP 409.
+For direct XP, an assistant should call `listSkills` first, select the stable skill UUID or unique three-character code, and then call `addXp`. Reusing an idempotency key with the same payload returns the original entry; changing the payload returns HTTP 409.
+
+### Manage and log activities from an agent
+
+Reader and writer keys can call `GET /api/v1/automation/activities` (`listActivities`). The response is an array of cards for active skills, in saved order within each skill. Each card has an `id` (ULID), `skillId`, `name`, and `xp`. Match `skillId` against `listSkills` to distinguish cards with similar names.
+
+```bash
+curl -H "Authorization: Bearer $RLRPG_API_KEY" \
+  "http://localhost:3000/api/v1/automation/activities"
+```
+
+Writer keys can create, edit, and remove cards. The paths below are relative to `/api/v1/automation`. Managing a card preserves past completions and awards no XP.
+
+| Method and path                   | Operation        | Request and result                                                                                    |
+| --------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------- |
+| `POST /activities`                | `createActivity` | Supply `name`, `xp`, and exactly one of `skillCode` or `skillId`. Returns the new card with HTTP 201. |
+| `PUT /activities/{activityId}`    | `updateActivity` | Supply both `name` and `xp`. Returns the updated card with HTTP 200. Skill, ID, and order stay fixed. |
+| `DELETE /activities/{activityId}` | `deleteActivity` | Removes the card and returns HTTP 204.                                                                |
+
+For example, create a Korean study card with the following request.
+
+```bash
+curl -X POST "http://localhost:3000/api/v1/automation/activities" \
+  -H "Authorization: Bearer $RLRPG_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"skillCode":"KOR","name":"Complete daily Anki reviews","xp":50}'
+```
+
+Names must contain 1–80 characters after trimming. XP must be a positive integer within the account limit. Each successful creation appends a new card. Creation does not use `Idempotency-Key`, so check `listActivities` before retrying an uncertain creation. Reader keys receive HTTP 403 for writes, missing or foreign records return 404, and archived skills return 409.
+
+With a writer key, set `ACTIVITY_ID` to the selected card's `id` and `EVENT_ID` to a unique identifier for this completion. Call `POST /api/v1/automation/activities/{activityId}/log` (`logActivity`) with no body.
+
+```bash
+curl -X POST "http://localhost:3000/api/v1/automation/activities/$ACTIVITY_ID/log" \
+  -H "Authorization: Bearer $RLRPG_API_KEY" \
+  -H "Idempotency-Key: $EVENT_ID"
+```
+
+The server uses the saved name, XP, current skill links, and account date. A successful log returns HTTP 201 with the XP entry, including `source: "activity"`, the card's `activityId`, and the API key name in `origin`. It counts once toward the daily counter and updates XP-based streaks. Read `streakCount` and `bestStreak` through `listSkills` or `getSkill`. Use `queryXpHistory` with `source=activity` for completions.
+
+The optional `Idempotency-Key` header accepts 1–200 characters. Retry the same completion with the same API key and event ID to receive the existing entry (HTTP 200), even after midnight or a card edit. Reusing the event ID for a different card or a direct XP award returns HTTP 409. Removing the XP entry also removes its retry record. Without the header each successful call logs a separate completion.
 
 ## Data and Exports
 
@@ -216,9 +256,36 @@ The application is designed for trusted self-hosted use. Keep the database file 
 
 Account usernames can be changed under Settings → Account. Usernames must be between 3 and 40 characters and remain unique regardless of letter casing.
 
+### Skill details and activities
+
+Open a skill to see **Activities**, **Achievements**, and **History**. The plus button on the skill sheet still opens the manual XP form. In Activities, use the empty plus tile to create a card. Select its name, pencil, or daily count to edit it. Drag a card to reorder it, or use **Move earlier** and **Move later** in the editor.
+
+On a card, only **+XP** logs a completion. Each press records the saved name and XP, applies the skill's current links, and counts once for that card on the account's calendar date. Repeated completions are allowed. Renaming, reordering, or removing a card leaves past XP intact. Correct or delete a log in History to change its date or award. Manual entries with the same name do not affect the counter.
+
+The following endpoints require a session bearer token. Paths are relative to `/api/skill-activities`. A card contains `id` (ULID), `skillId`, `name`, and `xp`. Names are trimmed to 1–80 characters and XP must be a positive integer within the account's manual limit.
+
+| Method and path          | Request and result                                                                                                  |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `GET /`                  | Lists the account's cards in saved order per skill.                                                                 |
+| `POST /:skillId`         | Send `{ "name": "Sketch study", "xp": 50 }` to create a card. Returns 201 and the card.                             |
+| `PUT /:skillId/:id`      | Send the same fields to update a card. Returns the saved card.                                                      |
+| `PUT /:skillId/order`    | Send `{ "ids": [...] }` with each current card ID exactly once. Returns 204, or 409 for an incomplete or stale set. |
+| `DELETE /:skillId/:id`   | Removes a card and retains its ledger entries. Returns 204.                                                         |
+| `POST /:skillId/:id/log` | No body required. The server chooses the account date and saved award. Returns 201 and the new XP entry.            |
+
+The existing `GET /api/activities?skillId=...` still provides manual entry suggestions. Session and automation history include `activityId` (null for other sources) and support the new `activity` source. Use `source=activity` to filter automation history to quick logs. Activity cards and their order are included in SQLite backups and version 3 offline snapshots. Older snapshots open with an empty card list until the next sync. Offline access remains read-only.
+
+### Automatic streaks and history
+
+A skill earns one streak day whenever it receives positive XP, including linked awards, manual entries, activities, automation, Focused Practice, and achievements. Starting levels, zero XP, and future dates do not count. A run through yesterday stays current until the account misses a full day. Hover, click, focus, or tap the flame on a skill or in its header to see current and best runs, including zero.
+
+Startup migrates the database in a transaction, preserves existing XP entries and awards, and removes the obsolete streak flag and its triggers. Skill responses include `streakCount` and `bestStreak`. XP entries no longer return or require a `streak` field. The full ledger determines streaks even when history is filtered.
+
+Search History in Settings or on a skill. Use the funnel to apply or clear source filters, inclusive list dates, and the Settings skill filter. The dot indicates active filters. The view button switches between the list and calendar. The calendar retains search and source filters, and the list restores its date range when you switch back. Select the month heading to jump to a month, or use the arrows and **Today**. Open a day and use its arrows to cross month or year boundaries. **Calendar** returns to the month of the displayed date. Skill-specific totals show only that skill's direct and linked XP.
+
 ### Achievements and skill history
 
-Click a skill tile to open its Achievements and History tabs. Use the plus button beside the tile's edit button to log XP. Create achievements with an emoji or uploaded image, description, XP reward, and optional bonus award text. Unearned achievements appear faded. Marking an achievement obtained creates a ledger entry and awards XP using the skill's current links. Undoing it, or deleting that ledger entry, removes all its XP awards and returns the achievement to unearned. Obtained achievements must be undone before their rewards can be edited. Bonus award text describes a reward; it does not add extra XP.
+Create achievements with an emoji or uploaded image, description, XP reward, and optional bonus award text. XP inputs for achievements, logging, and history edits accept whole-number digits only, reject exponent letters and pasted non-digits, and can be cleared while typing. For achievement rewards, enter 0 for no reward or type a new amount before saving. Unearned achievements appear faded. Marking an achievement obtained creates a ledger entry and awards XP using the skill's current links. Undoing it, or deleting that ledger entry, removes all its XP awards and returns the achievement to unearned. Obtained achievements must be undone before their rewards can be edited. Bonus award text describes a reward; it does not add extra XP.
 
 Reader and writer automation keys can query all of their user's history:
 

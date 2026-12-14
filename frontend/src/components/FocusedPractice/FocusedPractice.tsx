@@ -8,7 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { FocusRules } from '@rlrpg/shared/rules'
+import { FocusRules } from '@rlrpg/shared/focusRules'
 import { AppLogic } from '@/components/App/App.logic'
 import { Modal } from '@/components/Modal/Modal'
 import {
@@ -164,7 +164,7 @@ export const FocusedPractice = () => {
     const entry = await dispatch(
       completeFocus({
         skillId: timer.skillId,
-        date: AppLogic.today(),
+        date: AppLogic.today(user?.timezone),
         focusedSeconds: FocusedPracticeLogic.focusedSecondsForRetainedIntervals(
           elapsed,
           timer.settings.intervalMinutes,

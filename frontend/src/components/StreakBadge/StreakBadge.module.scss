@@ -1,0 +1,50 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--rust);
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: none;
+  padding: 0;
+  border: none;
+  img {
+    width: 14px;
+    height: 16px;
+    object-fit: contain;
+  }
+}
+button.badge {
+  position: relative;
+  min-height: 24px;
+  padding-inline: 4px;
+  font: inherit;
+}
+.tooltip {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  width: 166px;
+  padding: 10px 14px;
+  gap: 8px;
+  text-align: left;
+  border: 1px solid var(--badge-border);
+  border-radius: 6px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--ink-soft);
+  font-weight: 400;
+  font-size: 15px;
+  pointer-events: none;
+  strong {
+    color: var(--rust);
+    text-align: right;
+  }
+}
+button.badge:has(.tooltip) {
+  z-index: 1;
+}

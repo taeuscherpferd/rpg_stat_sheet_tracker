@@ -1,0 +1,87 @@
+.toolbar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 8px;
+  margin: 14px 0 16px;
+  position: relative;
+  &:has(form, .view:hover, .view:focus-visible) {
+    z-index: 1;
+  }
+  > label,
+  > button,
+  .anchor > button {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    height: 40px;
+    color: var(--forest);
+    background: var(--paper-light);
+    svg {
+      flex: none;
+    }
+    &:hover,
+    &:focus-within {
+      border-color: var(--forest);
+    }
+  }
+  > button,
+  .anchor > button {
+    width: 40px;
+  }
+  > label {
+    padding: 0 10px;
+    color: var(--ink-soft);
+    input {
+      width: 100%;
+      min-width: 0;
+      outline: 0;
+      border: none;
+      background: none;
+      color: var(--ink);
+      font-size: 15px;
+    }
+  }
+}
+.anchor {
+  position: relative;
+}
+.active::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  background: var(--rust);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+
+.view {
+  position: relative;
+  &::after {
+    content: attr(data-view);
+    display: none;
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    white-space: nowrap;
+    padding: 5px 12px;
+    font-size: 13px;
+    border: 1px solid var(--badge-border);
+    border-radius: 5px;
+    background: var(--panel);
+    box-shadow: var(--shadow);
+    pointer-events: none;
+  }
+  &:focus-visible::after {
+    display: block;
+  }
+  @media (hover: hover) {
+    &:hover::after {
+      display: block;
+    }
+  }
+}

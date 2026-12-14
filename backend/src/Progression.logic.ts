@@ -1,4 +1,4 @@
-import { ProgressionRules } from '@rlrpg/shared/rules'
+import { ProgressionRules } from '@rlrpg/shared/progressionRules'
 
 export interface Progression {
   level: number

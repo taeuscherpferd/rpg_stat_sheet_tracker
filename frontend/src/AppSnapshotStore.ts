@@ -1,11 +1,14 @@
+import { StreakRules } from '@rlrpg/shared/streakRules'
+import { DateRules } from '@rlrpg/shared/dateRules'
 import type {
   AchievementResponse,
+  ActivityResponse,
   FocusSettings,
   SkillResponse,
   UserResponse,
   XpEntryResponse,
 } from '@rlrpg/shared/contracts'
-import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/rules'
+import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
 
 const databaseName = 'rlrpg-offline'
 const databaseVersion = 1
@@ -14,7 +17,8 @@ const storeName = 'snapshots'
 
 export interface AppSnapshot {
   achievements?: AchievementResponse[]
-  schemaVersion: 2
+  schemaVersion: 3
+  activities: ActivityResponse[]
   savedAt: string
   user: UserResponse
   skills: SkillResponse[]
@@ -22,16 +26,21 @@ export interface AppSnapshot {
   settings: FocusSettings
 }
 
-interface LegacyAppSnapshot {
-  schemaVersion: 1
-  savedAt: string
-  user: UserResponse
-  skills: SkillResponse[]
-  entries: XpEntryResponse[]
-  settings: Omit<FocusSettings, 'maximumManualXp'>
+type StoredXpEntry = Omit<XpEntryResponse, 'activityId'> & {
+  activityId?: string | null
+  streak?: boolean
 }
-
-type StoredAppSnapshot = AppSnapshot | LegacyAppSnapshot
+type StoredAppSnapshot = Omit<
+  AppSnapshot,
+  'schemaVersion' | 'activities' | 'entries' | 'settings'
+> & {
+  schemaVersion: 1 | 2 | 3
+  activities?: ActivityResponse[]
+  entries: StoredXpEntry[]
+  settings: Omit<FocusSettings, 'maximumManualXp'> & {
+    maximumManualXp?: number
+  }
+}
 
 const requestResult = <Result>(request: IDBRequest<Result>): Promise<Result> =>
   new Promise((resolve, reject) => {
@@ -92,14 +101,25 @@ export class AppSnapshotStore {
         store.get(snapshotKey) as IDBRequest<StoredAppSnapshot | undefined>,
     )
     if (snapshot === undefined) return null
-    if (snapshot.schemaVersion === 2) return snapshot
-
+    const entries = snapshot.entries.map((entry) => {
+      const normalized = { ...entry, activityId: entry.activityId ?? null }
+      delete normalized.streak
+      return normalized
+    })
     return {
       ...snapshot,
-      schemaVersion: 2,
+      entries,
+      skills: StreakRules.withStreaks(
+        snapshot.skills,
+        entries,
+        DateRules.today(snapshot.user.timezone),
+      ),
+      activities: snapshot.activities ?? [],
+      schemaVersion: 3,
       settings: {
         ...snapshot.settings,
-        maximumManualXp: DEFAULT_MAXIMUM_MANUAL_XP,
+        maximumManualXp:
+          snapshot.settings.maximumManualXp ?? DEFAULT_MAXIMUM_MANUAL_XP,
       },
     }
   }

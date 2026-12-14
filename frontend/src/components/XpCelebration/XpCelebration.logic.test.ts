@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SkillResponse, XpAwardResponse } from '@rlrpg/shared/contracts'
-import { ProgressionRules } from '@rlrpg/shared/rules'
+import { ProgressionRules } from '@rlrpg/shared/progressionRules'
 import {
   XpCelebrationLogic,
   type SkillXpAwardPresentation,

@@ -1,7 +1,8 @@
 import { type FormEvent, useState } from 'react'
 import type { XpEntryResponse } from '@rlrpg/shared/contracts'
-import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/rules'
+import { DEFAULT_MAXIMUM_MANUAL_XP } from '@rlrpg/shared/progressionRules'
 import { Modal } from '@/components/Modal/Modal'
+import { WholeNumberInput } from '@/components/WholeNumberInput/WholeNumberInput'
 import { useAppDispatch, useAppSelector } from '@/hooks'
 import { editXp, refreshData } from '@/store'
 import styles from './HistoryEditDialog.module.scss'
@@ -25,20 +26,29 @@ export const HistoryEditDialog = ({
   )
   const [activity, setActivity] = useState(entry.activity ?? '')
   const [notes, setNotes] = useState(entry.notes ?? '')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    await dispatch(
-      editXp({
-        id: entry.id,
-        date,
-        xp: Number(xp),
-        minutes: minutes === '' ? null : Number(minutes),
-        activity: activity || null,
-        notes: notes || null,
-      }),
-    ).unwrap()
-    await dispatch(refreshData())
-    onClose()
+    setBusy(true)
+    try {
+      await dispatch(
+        editXp({
+          id: entry.id,
+          date,
+          xp: Number(xp),
+          minutes: minutes === '' ? null : Number(minutes),
+          activity: activity || null,
+          notes: notes || null,
+        }),
+      ).unwrap()
+      await dispatch(refreshData())
+      onClose()
+    } catch (error) {
+      setError(error.message)
+    } finally {
+      setBusy(false)
+    }
   }
   return (
     <Modal title={`Edit entry · ${entry.skillName}`} onClose={onClose}>
@@ -55,13 +65,12 @@ export const HistoryEditDialog = ({
           </label>
           <label>
             XP
-            <input
+            <WholeNumberInput
               required
-              type="number"
               min={1}
               max={settings?.maximumManualXp ?? DEFAULT_MAXIMUM_MANUAL_XP}
               value={xp}
-              onChange={(event) => setXp(event.target.value)}
+              onValueChange={setXp}
             />
           </label>
         </div>
@@ -90,11 +99,16 @@ export const HistoryEditDialog = ({
             onChange={(event) => setNotes(event.target.value)}
           />
         </label>
+        {error && <p role="alert">{error}</p>}
         <footer>
           <button type="button" onClick={onClose}>
             Cancel
           </button>
-          <button className={styles.primary} disabled={offline} type="submit">
+          <button
+            className={styles.primary}
+            disabled={offline || busy}
+            type="submit"
+          >
             Save changes
           </button>
         </footer>

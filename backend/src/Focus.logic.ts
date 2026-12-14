@@ -1,5 +1,5 @@
 import type { FocusSettings } from '@rlrpg/shared/contracts'
-import { FocusRules } from '@rlrpg/shared/rules'
+import { FocusRules } from '@rlrpg/shared/focusRules'
 
 export class FocusLogic {
   static completedIntervals(
