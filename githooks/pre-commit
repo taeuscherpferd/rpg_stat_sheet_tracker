@@ -1,0 +1,217 @@
+#!/bin/bash
+# RLRPG pre-commit hook.
+#
+# Formats the staged content of every changed file with the repo's pinned Prettier
+# version, configuration, and ignore rules. Files that Prettier ignores or cannot
+# parse are left untouched. Non-regular Git entries (symbolic links, submodules)
+# and binary or invalid UTF-8 content are skipped so they are never parsed, and
+# only regular file modes are reformatted. A staged type change (T) is included so
+# a symlink replaced by an unformatted regular file is still formatted. Formatting
+# is applied to the staged content only, so unstaged edits stay in the working
+# tree and are neither staged nor committed.
+#
+# The entire staged index is materialized into a scratch mirror directory, and
+# every Prettier invocation runs inside that mirror. Prettier therefore resolves
+# configuration, ignore rules, and parsers from the staged snapshot, so an
+# unstaged change to .prettierrc, .prettierignore, or any other configuration
+# file can never bypass or alter formatting for the commit being created.
+#
+# Prettier reports a file's ignore status and parser as a JSON object. A lookup
+# error stops the commit and reports stderr instead of being treated as "no
+# files", so a missing Prettier executable can never silently bypass formatting.
+# Only files Prettier successfully identifies as ignored or as having no parser
+# are skipped; their staged bytes are never corrupted.
+#
+# Each staged snapshot is read with an explicit stage-zero reference so a path
+# that itself begins with a colon cannot be mistaken for a stage specifier. Every
+# formatted snapshot is written to the index only after all files have been
+# processed, so a formatter error stops the commit with the staged and unstaged
+# work intact.
+#
+# Bypass the hook for a single commit with:
+#   git commit --no-verify
+
+set -Eeuo pipefail
+
+project_root="$(git rev-parse --show-toplevel)"
+prettier_bin="$project_root/node_modules/.bin/prettier"
+
+# Resolve the Git directory with rev-parse so the scratch space is never created
+# under ".git" when it is a file (linked worktrees, submodules).
+git_dir="$(git rev-parse --absolute-git-dir)"
+scratch="$(mktemp -d "${git_dir%/}/pre-commit-tmp.XXXXXX")"
+trap 'rm -rf "$scratch"' EXIT
+
+# Materialize the staged index into a scratch mirror so Prettier resolves its
+# configuration and ignore rules from the staged snapshot rather than from the
+# working tree.
+staged_tree="$scratch/staged"
+mkdir -p "$staged_tree"
+if ! git checkout-index -a --prefix="${staged_tree%/}/"; then
+  printf 'pre-commit: could not materialize the staged snapshot. The commit was not created. Staged and unstaged changes are preserved.\n' >&2
+  exit 1
+fi
+
+# Prettier reports a file's ignore status and parser as a JSON object. Extract a
+# single field's value without depending on jq being installed. The value is
+# stripped of any surrounding quotes so both booleans ("ignored") and strings
+# ("inferredParser") yield a bare token; a blank result means the parser is
+# unknown, which is how unsupported files are detected.
+#
+# The path is prefixed with "./" so a supported filename that begins with a dash
+# is not parsed by Prettier as an option, and the lookup runs inside the staged
+# mirror so ignore and configuration rules come from the staged snapshot. A
+# lookup error is fatal: it returns 1 and reports stderr rather than masquerading
+# as an ignored or unsupported file.
+file_info_field() {
+  local file="$1" field="$2"
+  local out=""
+  out="$(cd "$staged_tree" && "$prettier_bin" --file-info "./$file" 2>"$scratch/info-err")" || {
+    local status=$?
+    if (( status >= 125 )); then
+      printf 'pre-commit: could not run Prettier for %s (%s).\n' "$file" "$prettier_bin" >&2
+      printf 'Run "pnpm install" so Prettier is available, then commit again. Staged and unstaged changes are preserved.\n' >&2
+    else
+      cat "$scratch/info-err" >&2
+      printf 'pre-commit: Prettier could not inspect %s. The commit was not created. Staged and unstaged changes are preserved.\n' "$file" >&2
+    fi
+    return 1
+  }
+  printf '%s\n' "$out" \
+    | grep -o "\"$field\":\s*[^,}]*" \
+    | sed "s/\"$field\"://; s/^[[:space:]]*//; s/[[:space:]]*$//; s/\"//g" \
+    || true
+}
+
+# Format one staged file, appending its updated "mode,sha1,path" to the global
+# staged_updates array only when it changes. Returns 1 on a formatter error so the
+# caller can stop before touching the index, preserving all staged snapshots.
+#
+# It is called with '|| exit 1', which would disable Bash's own error handling in
+# this function, so every step that could fail is checked explicitly.
+format_staged_file() {
+  local file="$1"
+
+  # Resolve the staged snapshot before its content is ever read. An entry whose
+  # path is a colon prefix (for example ":example.ts") is resolved literally as a
+  # pathspec, and a path that itself begins with a dash is protected with the
+  # "--" separator. The mode decides which kinds of entry Prettier may see.
+  local record mode
+  record="$(git --literal-pathspecs ls-files -s -- "$file")" || {
+    printf 'pre-commit: could not look up the staged mode for %s. The commit was not created. Staged and unstaged changes are preserved.\n' "$file" >&2
+    return 1
+  }
+  if [[ -z "$record" ]]; then
+    printf 'pre-commit: could not look up the staged mode for %s. The commit was not created. Staged and unstaged changes are preserved.\n' "$file" >&2
+    return 1
+  fi
+  mode="${record%% *}"
+
+  # Skip non-regular Git entries such as symbolic links (120000) and submodules
+  # (160000) before reading their content, so Prettier never parses a link target
+  # as source code and a link type change is formatted as its new regular file.
+  if [[ "$mode" != "100644" && "$mode" != "100755" ]]; then
+    return 0
+  fi
+
+  # Skip files Prettier ignores or does not know how to parse before their
+  # contents are ever read, so ignored binaries and unsupported files are safe.
+  # The lookup runs inside the staged mirror so ignore rules come from the staged
+  # snapshot.
+  local ignored inferred_parser
+  ignored="$(file_info_field "$file" ignored)" || return 1
+  if [[ "$ignored" == "true" ]]; then
+    return 0
+  fi
+  inferred_parser="$(file_info_field "$file" inferredParser)" || return 1
+  if [[ "$inferred_parser" == "null" || -z "$inferred_parser" ]]; then
+    return 0
+  fi
+
+  # The staged snapshot becomes the source Prettier formats. An explicit
+  # stage-zero reference (":0:") keeps a path that itself begins with a colon from
+  # being read as a stage specifier, and the path is only used to resolve the
+  # parser inside the staged mirror, so Prettier reads the staged content from
+  # stdin, never the working-tree file.
+  if ! git show ":0:$file" > "$scratch/src" 2>"$scratch/show-err"; then
+    cat "$scratch/show-err" >&2
+    printf 'pre-commit: could not read staged content for %s. The commit was not created.\n' "$file" >&2
+    return 1
+  fi
+
+  # Reject binary or invalid UTF-8 content before Prettier reformats it, so the
+  # commit never carries corrupted bytes. A complete byte scan compares the
+  # snapshot's byte count with its byte count after removing every NUL byte, so
+  # any NUL anywhere in the file marks the snapshot as binary regardless of
+  # surrounding text or length, and a strict UTF-8 check rejects invalid byte
+  # sequences (for example ff 00 61 62 63). Such snapshots are skipped. An empty
+  # snapshot stays empty and is untouched. LC_ALL=C keeps the byte scan working
+  # on any byte sequence, including invalid UTF-8.
+  if [[ -s "$scratch/src" ]]; then
+    local total_bytes text_bytes
+    total_bytes="$(wc -c < "$scratch/src")"
+    text_bytes="$(LC_ALL=C tr -d '\000' < "$scratch/src" | wc -c)"
+    if [[ "${total_bytes//[[:space:]]/}" != "${text_bytes//[[:space:]]/}" ]]; then
+      return 0
+    fi
+    # Validate UTF-8 with Node's built-in TextDecoder rather than an external
+    # tool, so a missing iconv can never be mistaken for invalid content. The
+    # validator exits 1 only for invalid UTF-8; any other nonzero status (for
+    # example a missing Node runtime, 127) is fatal and stops the commit.
+    local utf8_status=0
+    node -e 'const fs = require("node:fs"); try { new TextDecoder("utf-8", { fatal: true }).decode(fs.readFileSync(process.argv[1])); } catch { process.exit(1); }' \
+      "$scratch/src" || utf8_status=$?
+    if (( utf8_status > 1 )); then
+      printf 'pre-commit: could not validate the encoding of %s with Node. The commit was not created. Staged and unstaged changes are preserved.\n' "$file" >&2
+      return 1
+    fi
+    if (( utf8_status == 1 )); then
+      return 0
+    fi
+  fi
+
+  (cd "$staged_tree" && "$prettier_bin" --stdin-filepath "./$file") \
+    < "$scratch/src" > "$scratch/out" 2>"$scratch/err"
+  local status=$?
+  if (( status != 0 )); then
+    local err_text=""
+    [[ -s "$scratch/err" ]] && err_text="$(cat "$scratch/err")"
+    if (( status >= 125 )); then
+      printf 'pre-commit: could not run Prettier on %s (%s).\n' "$file" "$prettier_bin" >&2
+      printf 'Run "pnpm install" so Prettier is available, then commit again. Staged and unstaged changes are preserved.\n' >&2
+    else
+      printf '%s\n' "$err_text" >&2
+      printf 'pre-commit: Prettier failed on %s. The commit was not created. Staged and unstaged changes are preserved.\n' "$file" >&2
+    fi
+    return 1
+  fi
+
+  # Only re-stage when the formatted content differs from the staged snapshot.
+  if cmp -s "$scratch/src" "$scratch/out"; then
+    return 0
+  fi
+
+  # Only regular file modes reach this point; re-stage preserving the original
+  # mode (for example the executable bit).
+  local blob
+  blob="$(git hash-object -w --stdin < "$scratch/out")"
+  staged_updates+=("$mode,$blob,$file")
+  echo "pre-commit: formatted $file"
+}
+
+# NUL-delimited list of staged paths, including renamed destination paths and
+# type changes (T) such as a symlink replaced by a regular file.
+git diff --cached --name-only --diff-filter=ACMRT -z > "$scratch/paths"
+
+staged_updates=()
+while IFS= read -r -d '' file; do
+  [[ -n "$file" ]] || continue
+  format_staged_file "$file" || exit 1
+done < "$scratch/paths"
+
+# Every file formatted successfully; apply the snapshots to the index now.
+if (( ${#staged_updates[@]} > 0 )); then
+  for update in "${staged_updates[@]}"; do
+    git update-index --cacheinfo "$update"
+  done
+fi

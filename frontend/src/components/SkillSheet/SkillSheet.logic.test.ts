@@ -6,6 +6,7 @@ const makeSkill = (
   name: string,
   code: string,
   level: number,
+  streakCount?: number,
 ): SkillResponse => ({
   id: code,
   name,
@@ -19,6 +20,7 @@ const makeSkill = (
   levelXp: 0,
   nextLevelXp: 100,
   links: [],
+  ...(streakCount === undefined ? {} : { streakCount }),
 })
 
 const skills = [
@@ -64,5 +66,45 @@ describe('SkillSheetLogic', () => {
         (skill) => skill.name,
       ),
     ).toEqual(['Alchemy', 'Archery', 'Wood Carving'])
+  })
+
+  it('sorts by descending streak count and uses name to break ties', () => {
+    const streakedSkills: SkillResponse[] = [
+      makeSkill('Alchemy', 'ALC', 5, 3),
+      makeSkill('Archery', 'ARC', 5, 7),
+      makeSkill('Wood Carving', 'WCR', 3, 3),
+    ]
+    expect(
+      SkillSheetLogic.filterAndSort(streakedSkills, '', 'streak').map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(['Archery', 'Alchemy', 'Wood Carving'])
+  })
+
+  it('treats a missing streak count as zero when sorting by streak', () => {
+    const streakedSkills: SkillResponse[] = [
+      makeSkill('Alchemy', 'ALC', 5, 0),
+      makeSkill('Archery', 'ARC', 5),
+      makeSkill('Blacksmithing', 'BSM', 2),
+      makeSkill('Cooking', 'COK', 2, 1),
+    ]
+    expect(
+      SkillSheetLogic.filterAndSort(streakedSkills, '', 'streak').map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(['Cooking', 'Alchemy', 'Archery', 'Blacksmithing'])
+  })
+
+  it('applies filtering before streak sorting', () => {
+    const streakedSkills: SkillResponse[] = [
+      makeSkill('Alchemy', 'ALC', 5, 9),
+      makeSkill('Archery', 'ARC', 5, 4),
+      makeSkill('Wood Carving', 'WCR', 3, 1),
+    ]
+    expect(
+      SkillSheetLogic.filterAndSort(streakedSkills, 'r', 'streak').map(
+        (skill) => skill.name,
+      ),
+    ).toEqual(['Archery', 'Wood Carving'])
   })
 })

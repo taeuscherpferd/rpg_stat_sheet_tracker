@@ -388,8 +388,11 @@ const appSlice = createSlice({
 })
 
 export const { clearError, connectionChanged } = appSlice.actions
-export const createAppStore = () =>
-  configureStore({ reducer: { app: appSlice.reducer } })
+export const createAppStore = (preloadedApp: Partial<AppState> = {}) =>
+  configureStore({
+    reducer: { app: appSlice.reducer },
+    preloadedState: { app: { ...initialState, ...preloadedApp } },
+  })
 export const store = createAppStore()
 export type RootState = ReturnType<typeof store.getState>
 export type AppDispatch = typeof store.dispatch

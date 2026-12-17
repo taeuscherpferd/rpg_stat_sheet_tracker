@@ -2,6 +2,8 @@
 
 RLRPG turns real-world practice into a personal RPG skill ledger. It tracks levels, linked-skill XP, manual activity, Focused Practice sessions, and automation events in a local SQLite database. Manual and automation entries default to a configurable maximum of 2,000 XP per entry. Awarded XP animates into each affected skill bar at a deliberate pace, including linked awards and progress across multiple levels, while each affected skill receives one confetti celebration comparing its former and final level. Focused Practice uses a repeating, configurable Pomodoro countdown with a circular remaining-time indicator and a chime at each completed interval, pauses while a completed session is being logged, resumes if logging is canceled, allows either an entire inaccurate session or individual completed intervals to be discarded from the completion menu, remembers each user's last practiced skill in local storage, and presents earned XP in a dismissible skill-card overlay without leaving the Focus page. Skills support tags, optional emojis, and an individually customizable color shared by the header and XP bar. Skill selectors display names before emojis so browser type-to-search works by skill name. The main skill sheet can be filtered by skill name, code, or tag and sorted by name or level.
 
+On Skills, Focused Practice, and Settings, the header and status banners stay visible while the centered content scrolls. The scrollbar sits at the right edge of the window.
+
 ## Setup
 
 Requirements: Node.js 24+ and pnpm 11+.
@@ -10,6 +12,45 @@ Requirements: Node.js 24+ and pnpm 11+.
 pnpm install
 pnpm dev
 ```
+
+`pnpm install` runs the `prepare` script, which installs the Prettier pre-commit
+hook into the repository. The hook formats the staged content of every changed
+file with the repo's pinned Prettier version, configuration, and ignore rules
+before each commit, and it preserves unstaged edits in partially staged files.
+Prettier resolves its configuration and ignore rules from the staged snapshot of
+the repository, so an unstaged change to `.prettierrc.json`, `.prettierignore`,
+or any other configuration file cannot bypass or alter formatting for the commit
+being created.
+It skips files that Prettier ignores or cannot parse, and it leaves non-regular
+Git entries (symbolic links, submodules) and binary or invalid UTF-8 content
+untouched, so it never reformats a staged binary into corrupted bytes. It also
+formats a staged type change, for example a symbolic link replaced by an
+unformatted regular file.
+A formatter error stops the commit while preserving both your staged and unstaged
+work. The hook only installs inside a Git working tree, so non-Git consumers of
+the tree are unaffected.
+
+Verify the installation with:
+
+```bash
+git config core.hooksPath
+```
+
+It should print `githooks`. The hook lives at `githooks/pre-commit`, and
+`pnpm install:hooks` reinstalls it on demand. To skip formatting for one commit
+use `git commit --no-verify`. If a commit stops because Prettier reports a
+formatter error, the commit is aborted and both your staged and unstaged work
+are preserved; fix the error and commit again.
+
+Troubleshooting the hook:
+
+- A missing Prettier executable stops the commit and prints a message telling you
+  to run `pnpm install`. This is deliberate: the hook never treats a lookup
+  failure as "nothing to format", so a stale or partial install cannot silently
+  bypass formatting.
+- The hook stores its scratch space under the repository's Git directory resolved
+  with `git rev-parse --absolute-git-dir`, so it also works inside a linked Git
+  worktree where `.git` is a file rather than a directory.
 
 The React client runs at `http://localhost:5173` and proxies API requests to Express at `http://localhost:3000`. Register from the first screen; the browser remembers the resulting 30-day session locally.
 
@@ -61,7 +102,8 @@ service-worker updates, storage, and offline startup.
 - `pnpm lint`: run ESLint and TypeScript checks.
 - `pnpm build`: type-check and build all packages.
 - `pnpm smoke`: build and verify the compiled production server.
-- `pnpm format:check`: verify Prettier formatting.
+- `pnpm format:check`: verify Prettier formatting across the repository.
+- `pnpm install:hooks`: install or reinstall the Prettier pre-commit hook.
 
 ## Homelab Deployment
 

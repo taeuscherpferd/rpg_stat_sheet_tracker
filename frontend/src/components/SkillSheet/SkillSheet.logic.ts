@@ -1,6 +1,6 @@
 import type { SkillResponse } from '@rlrpg/shared/contracts'
 
-export type SkillSort = 'name' | 'level'
+export type SkillSort = 'name' | 'level' | 'streak'
 
 export class SkillSheetLogic {
   static filterAndSort(
@@ -17,9 +17,16 @@ export class SkillSheetLogic {
 
     return filteredSkills.toSorted((firstSkill, secondSkill) => {
       const nameComparison = firstSkill.name.localeCompare(secondSkill.name)
-      return sort === 'level'
-        ? secondSkill.level - firstSkill.level || nameComparison
-        : nameComparison
+      if (sort === 'level') {
+        return secondSkill.level - firstSkill.level || nameComparison
+      }
+      if (sort === 'streak') {
+        return (
+          (secondSkill.streakCount ?? 0) - (firstSkill.streakCount ?? 0) ||
+          nameComparison
+        )
+      }
+      return nameComparison
     })
   }
 }

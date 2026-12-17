@@ -108,6 +108,7 @@ export const SkillSheet = ({
             >
               <option value="name">Name</option>
               <option value="level">Level</option>
+              <option value="streak">Streak</option>
             </select>
           </label>
         </div>

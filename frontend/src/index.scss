@@ -23,10 +23,15 @@
 * {
   box-sizing: border-box;
 }
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+}
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
 }
 button,
 input,
